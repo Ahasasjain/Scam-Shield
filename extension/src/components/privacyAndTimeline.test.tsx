@@ -178,4 +178,15 @@ describe("What ScamShield sees (spec §16)", () => {
     await user.click(screen.getByRole("button", { name: /What ScamShield sees/i }));
     expect(screen.getByText(/second opinion, not the detector/i)).toBeInTheDocument();
   });
+
+  it("discloses the URL threat lookup instead of claiming data is only sent when ambiguous", async () => {
+    const user = userEvent.setup();
+    render(<PrivacyExplainer />);
+    await user.click(screen.getByRole("button", { name: /What ScamShield sees/i }));
+
+    expect(
+      screen.getByText(/page URL and domain are sent to the ScamShield analysis service/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/genuinely ambiguous/i)).not.toBeInTheDocument();
+  });
 });

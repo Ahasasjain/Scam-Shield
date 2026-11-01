@@ -179,6 +179,99 @@ describe("real-world false positive: YouTube watch URL", () => {
   });
 });
 
+const UDEMY_LECTURE =
+  "https://tcsglobal.udemy.com/course/aws-certified-solutions-architect-associate-saa-c03/learn/lecture/13528014?start=0#overview";
+
+/** A normal Udemy lecture page with its course login/sign-in UI present. */
+const UDEMY_PAGE: PageSignals = {
+  hasLoginForm: true,
+  hasPasswordFieldsOnHttp: false,
+  hasPaymentForm: false,
+  urgencyLanguageCount: 0,
+  giveawayPatterns: 0,
+  fakeSecurityWarnings: 0,
+  externalScriptOrigins: ["js.udemy.com", "www.google-analytics.com"],
+  formActions: [
+    {
+      actionOrigin: "https://tcsglobal.udemy.com",
+      isCrossOrigin: false,
+      containsPassword: true,
+      containsPaymentFields: false,
+      kinds: ["password"],
+    },
+  ],
+  sensitiveKinds: ["password", "otp"],
+  crossOriginSensitiveForms: 0,
+  offDomainSensitiveForms: 0,
+  suspiciousDownloadCount: 0,
+};
+
+/** Razorpay's hosted checkout: card, CVV, and sometimes a 3-D Secure OTP. */
+const RAZORPAY_CHECKOUT = "https://checkout.razorpay.com/v1/checkout.html";
+const RAZORPAY_PAGE: PageSignals = {
+  hasLoginForm: false,
+  hasPasswordFieldsOnHttp: false,
+  hasPaymentForm: true,
+  urgencyLanguageCount: 0,
+  giveawayPatterns: 0,
+  fakeSecurityWarnings: 0,
+  externalScriptOrigins: ["checkout.razorpay.com"],
+  formActions: [
+    {
+      actionOrigin: "https://checkout.razorpay.com",
+      isCrossOrigin: false,
+      containsPassword: false,
+      containsPaymentFields: true,
+      kinds: ["card", "cvv", "otp"],
+    },
+  ],
+  sensitiveKinds: ["card", "cvv", "otp"],
+  crossOriginSensitiveForms: 0,
+  offDomainSensitiveForms: 0,
+  suspiciousDownloadCount: 0,
+};
+
+describe("real-world false positive: Udemy course lecture", () => {
+  it("recognises udemy.com as a brand-owned domain", () => {
+    const identity = classifyDomain("tcsglobal.udemy.com", "/course/lecture");
+    expect(identity.registrableDomain).toBe("udemy.com");
+    expect(identity.relationship).toBe("trusted-subdomain");
+    expect(identity.detectedBrand).toBe("udemy");
+  });
+
+  it("does not flag a long lecture URL plus a normal OTP field", () => {
+    const { verdict, score, factors } = verdictFor(UDEMY_LECTURE, UDEMY_PAGE);
+    const ids = factors.map((f) => f.id);
+
+    expect(["SAFE", "LOW_RISK"]).toContain(verdict);
+    expect(score).toBeGreaterThanOrEqual(80);
+    expect(ids).not.toContain("url-excessive-length");
+    expect(ids).not.toContain("page-otp-collection");
+    expect(ids).not.toContain("corr-weak-url-credentials");
+  });
+});
+
+describe("real-world false positive: Razorpay checkout", () => {
+  it("recognises razorpay.com as a brand-owned domain", () => {
+    const identity = classifyDomain("checkout.razorpay.com", "/v1/checkout");
+    expect(identity.registrableDomain).toBe("razorpay.com");
+    expect(identity.relationship).toBe("trusted-subdomain");
+    expect(identity.detectedBrand).toBe("razorpay");
+  });
+
+  it("does not flag a genuine card/CVV/OTP checkout", () => {
+    const { verdict, score, factors } = verdictFor(RAZORPAY_CHECKOUT, RAZORPAY_PAGE);
+    const ids = factors.map((f) => f.id);
+
+    expect(["SAFE", "LOW_RISK"]).toContain(verdict);
+    expect(score).toBeGreaterThanOrEqual(80);
+    expect(ids).toContain("page-payment-form");
+    expect(ids).not.toContain("page-otp-collection");
+    expect(ids).not.toContain("page-cvv-collection");
+    expect(ids).not.toContain("corr-weak-url-credentials");
+  });
+});
+
 describe("official domains are resilient to structural noise (spec §4)", () => {
   it.each([
     ["https://www.google.com/search?q=" + "a".repeat(180)],

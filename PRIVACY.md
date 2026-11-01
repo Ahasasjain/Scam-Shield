@@ -55,7 +55,7 @@ The backend uses Google Safe Browsing when it is configured. If no threat provid
 
 ### AI analysis
 
-AI analysis is an additional signal, not the detector. ScamShield requests it automatically when local evidence matches its AI-trigger rules — for example, a lookalike domain, a cross-origin password form, or a request for an OTP or card security code. There is no separate AI toggle in the current build.
+AI analysis is an additional signal, not the detector. ScamShield requests it automatically when local evidence matches its AI-trigger rules — for example, a lookalike domain, a cross-origin password form, or an off-domain credential submission. CVV fields do not trigger an AI call on their own. An OTP field does so only on a page that is not brand-owned, because a bank or 3-D Secure checkout is a normal place to see one. There is no separate AI toggle in the current build.
 
 The extension sends the scan context to the ScamShield backend. Before forwarding anything to Groq, the backend:
 

@@ -229,6 +229,30 @@ const HIGH_IMPACT_KINDS = new Set<SensitiveKind>([
   "upi",
 ]);
 
+const NON_INPUT_TYPES = new Set([
+  "hidden",
+  "submit",
+  "button",
+  "reset",
+  "image",
+]);
+
+/**
+ * A field can only be "requested" from the user if it is an editable input.
+ *
+ * Hidden inputs are commonly used for CSRF tokens, analytics, and the
+ * framework's own state. Matching `name="otp"` on a hidden input used to make
+ * an ordinary course or checkout page look like it was asking for an OTP.
+ */
+function isUserEditableInput(element: Element): boolean {
+  if (!(element instanceof HTMLInputElement)) return false;
+  const type = (element.getAttribute("type") ?? "text").toLowerCase();
+  if (NON_INPUT_TYPES.has(type)) return false;
+  if (element.disabled || element.readOnly) return false;
+  if (element.closest("[hidden], [aria-hidden='true']")) return false;
+  return true;
+}
+
 /**
  * Structural detection of sensitive field CATEGORIES.
  *
@@ -238,9 +262,10 @@ const HIGH_IMPACT_KINDS = new Set<SensitiveKind>([
 export function kindsIn(root: ParentNode): SensitiveKind[] {
   const found: SensitiveKind[] = [];
   for (const [kind, selectors] of KIND_SELECTORS) {
-    if (selectors.some((selector) => root.querySelector(selector) !== null)) {
-      found.push(kind);
-    }
+    const matched = selectors.some((selector) =>
+      Array.from(root.querySelectorAll(selector)).some(isUserEditableInput),
+    );
+    if (matched) found.push(kind);
   }
   return found;
 }
@@ -625,10 +650,10 @@ function installSubmitGuard(): void {
       reasons.push("This website matches a known phishing or malware listing.");
     }
     if (kinds.includes("otp")) {
-      reasons.push("Legitimate sites never ask for an OTP in a web page form.");
+      reasons.push("This high-risk page is asking for a one-time password.");
     }
     if (kinds.includes("cvv")) {
-      reasons.push("Card security codes are not normally collected in browser forms.");
+      reasons.push("This high-risk page is asking for card security details.");
     }
 
     // Remember how to carry out the stopped action if the user chooses
@@ -836,8 +861,7 @@ function collectSignals(): CollectedPageSignals {
   const isHttps = globalThis.location.protocol === "https:";
 
   const pageKinds = kindsIn(document);
-  const hasLoginForm =
-    document.querySelector('input[type="password"]') !== null;
+  const hasLoginForm = pageKinds.includes("password");
 
   const externalScriptOrigins = Array.from(
     new Set(

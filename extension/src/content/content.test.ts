@@ -44,6 +44,18 @@ describe("high-impact sensitive form detection", () => {
     form.querySelector("input")?.setAttribute("value", "hunter2");
     expect(JSON.stringify(kindsIn(form))).not.toContain("hunter2");
   });
+
+  it.each([
+    ['<input type="hidden" name="otp">', "otp"],
+    ['<input name="otp" hidden>', "otp"],
+    ['<input name="otp" aria-hidden="true">', "otp"],
+    ['<input name="otp" disabled>', "otp"],
+    ['<input type="hidden" name="password">', "password"],
+  ])("does not treat %s as a field the page is requesting", (html, kind) => {
+    const form = formWith(html);
+    expect(kindsIn(form)).not.toContain(kind);
+    expect(containsSensitiveFormFields(form)).toBe(false);
+  });
 });
 
 describe("banking fields are reported but not blocking", () => {

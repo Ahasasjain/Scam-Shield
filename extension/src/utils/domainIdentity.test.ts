@@ -108,6 +108,19 @@ describe("the reported false positive is fixed", () => {
   });
 });
 
+describe("reported payment and course domains", () => {
+  it.each([
+    ["tcsglobal.udemy.com", "udemy.com", "udemy"],
+    ["checkout.razorpay.com", "razorpay.com", "razorpay"],
+    ["checkout.razorpay.me", "razorpay.me", "razorpay"],
+  ])("classifies %s as a trusted subdomain of %s", (host, registrable, brand) => {
+    const identity = classifyDomain(host, "/course/lecture");
+    expect(identity.registrableDomain).toBe(registrable);
+    expect(identity.relationship).toBe("trusted-subdomain");
+    expect(identity.detectedBrand).toBe(brand);
+  });
+});
+
 describe("legitimate brand mentions are not phishing evidence (spec §4)", () => {
   it("does not flag a brand name in the path", () => {
     // Spec §4: example.com/google-tutorial must NOT be flagged merely

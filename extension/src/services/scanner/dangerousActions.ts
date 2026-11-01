@@ -13,10 +13,10 @@ import type { DetectionRule, ScanContext } from "./ruleEngine";
  * - Risk comes from CORRELATION: a credential form on a lookalike domain, or
  *   submitting off-domain, is what makes it phishing. That correlation lives
  *   in correlationEngine.ts, not here.
+ * - CVV is intentionally not a standalone rule. Legitimate card checkouts
+ *   collect it; its presence still contributes through page-payment-form and
+ *   off-domain/cross-origin payment detection.
  */
-
-/** §3 categories that legitimate web flows essentially never request. */
-const NEVER_LEGITIMATE = new Set(["otp", "cvv"]);
 
 type PageSignals = ScanContext["pageSignals"];
 
@@ -24,39 +24,36 @@ function hasKind(page: PageSignals, kind: string): boolean {
   return (page?.sensitiveKinds ?? []).includes(kind);
 }
 
+/**
+ * Brand-owned destinations are not automatically safe, but an ordinary OTP
+ * field there is not evidence of phishing. Legitimate banks and 3-D Secure
+ * payment flows collect OTPs in browser forms. Real danger on an official
+ * domain still escalates through off-domain submission, impersonation, or
+ * threat intelligence.
+ */
+function isTrustedDomain(context: ScanContext): boolean {
+  const relationship = context.domainIdentity?.relationship;
+  return relationship === "official" || relationship === "trusted-subdomain";
+}
+
 export const dangerousActionRules: DetectionRule[] = [
   {
     id: "page-otp-collection",
-    name: "One-time password requested on a web page",
+    name: "One-time password field present",
     description:
-      "The page asks for a one-time password (OTP). Legitimate services deliver OTPs to your phone or email and ask you to type them into their native app — a browser form is a strong phishing indicator.",
-    severity: "high",
-    points: 26,
+      "The page contains a one-time-password (OTP) input. This is common on legitimate bank and 3-D Secure payment flows, so it is only weak supporting evidence. It becomes meaningful when combined with impersonation, off-domain submission, or deceptive pressure.",
+    severity: "low",
+    points: 6,
     category: "page",
-    evaluate: ({ pageSignals }: ScanContext) => {
-      const matched = hasKind(pageSignals, "otp");
+    evaluate: (context: ScanContext) => {
+      // Do not report a normal OTP field on a brand-owned domain. The field is
+      // still visible to the correlation engine on lookalike/unrelated pages.
+      const matched =
+        !isTrustedDomain(context) && hasKind(context.pageSignals, "otp");
       return {
         matched,
         explanation: matched
           ? "A one-time-password (OTP) input is present on this page."
-          : undefined,
-      };
-    },
-  },
-  {
-    id: "page-cvv-collection",
-    name: "Card security code (CVV) requested on a web page",
-    description:
-      "The page asks for a card security code (CVV/CVC). PCI-compliant merchants never collect CVV through a browser form, because it must not be stored or transmitted this way.",
-    severity: "high",
-    points: 26,
-    category: "page",
-    evaluate: ({ pageSignals }: ScanContext) => {
-      const matched = hasKind(pageSignals, "cvv");
-      return {
-        matched,
-        explanation: matched
-          ? "A card security code (CVV/CVC) input is present on this page."
           : undefined,
       };
     },
@@ -175,8 +172,3 @@ export const dangerousActionRules: DetectionRule[] = [
     },
   },
 ];
-
-/** Exported for tests and for correlationEngine's category checks. */
-export function isNeverLegitimateKind(kind: string): boolean {
-  return NEVER_LEGITIMATE.has(kind);
-}

@@ -53,6 +53,16 @@ export const BRANDS: readonly BrandDefinition[] = [
     officialDomains: ["paypal.com"],
   },
   {
+    id: "razorpay",
+    names: ["razorpay"],
+    officialDomains: ["razorpay.com", "razorpay.me", "rzp.io"],
+  },
+  {
+    id: "udemy",
+    names: ["udemy"],
+    officialDomains: ["udemy.com"],
+  },
+  {
     id: "microsoft",
     names: ["microsoft", "micrsoft", "microsft"],
     officialDomains: [

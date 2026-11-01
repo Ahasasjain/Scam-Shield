@@ -35,9 +35,8 @@ const SUBSTANTIVE_FACTOR_IDS: ReadonlySet<string> = new Set([
   "page-cross-origin-credentials",
   "page-payment-cross-origin",
   "page-offdomain-sensitive-submit",
-  // OTP and CVV are never collected in a legitimate browser form (spec §3).
-  "page-otp-collection",
-  "page-cvv-collection",
+  "page-fake-warnings",
+  "page-giveaway-patterns",
   "corr-impersonation-otp",
   "corr-upi-refund-scam",
   "corr-unknown-credentials-pressure",
@@ -62,13 +61,10 @@ export function evaluateCorrelations(
     ids.has("page-login-form") ||
     ids.has("page-payment-form") ||
     ids.has("page-otp-collection") ||
-    ids.has("page-cvv-collection") ||
     ids.has("page-banking-credentials");
   const hasCredentialForm = hasSensitiveCollection;
   const hasPaymentForm =
-    ids.has("page-payment-form") ||
-    ids.has("page-cvv-collection") ||
-    ids.has("page-upi-collection");
+    ids.has("page-payment-form") || ids.has("page-upi-collection");
   const hasUrgency = ids.has("page-urgency-language");
   const hasFakeWarning = ids.has("page-fake-warnings");
   const hasGiveaway = ids.has("page-giveaway-patterns");
@@ -127,13 +123,26 @@ export function evaluateCorrelations(
   const deceptionSignals = [hasUrgency, hasFakeWarning, hasGiveaway].filter(
     Boolean,
   ).length;
-  const weakUrlSignals =
+  // Long and percent-encoded URLs are routine on course pages, search
+  // results, and checkout return flows. Require at least one genuinely
+  // structural anomaly (odd TLD, hyphen overload, nested subdomains, punycode)
+  // AND a second URL anomaly before treating the URL as part of a phishing
+  // pattern. This is what stops a normal 130-character Udemy lecture URL from
+  // becoming "suspicious URL structure" evidence.
+  const urlAnomalyCount = [
+    "url-suspicious-tld",
+    "url-hyphen-overload",
+    "url-nested-subdomains",
+    "url-excessive-length",
+    "url-encoded-chars",
+    "url-punycode",
+  ].filter((id) => ids.has(id)).length;
+  const hasStructuralAnomaly =
     ids.has("url-suspicious-tld") ||
     ids.has("url-hyphen-overload") ||
     ids.has("url-nested-subdomains") ||
-    ids.has("url-excessive-length") ||
-    ids.has("url-encoded-chars") ||
     ids.has("url-punycode");
+  const weakUrlCluster = hasStructuralAnomaly && urlAnomalyCount >= 2;
 
   if (
     isUnrelatedOrWorse &&
@@ -152,7 +161,7 @@ export function evaluateCorrelations(
   }
 
   // Weak URL cluster on a credential page: still meaningful in aggregate.
-  if (isUnrelatedOrWorse && hasCredentialForm && weakUrlSignals) {
+  if (isUnrelatedOrWorse && hasCredentialForm && weakUrlCluster) {
     bonuses.push({
       id: "corr-weak-url-credentials",
       title: "Suspicious URL structure on a credential page",
@@ -253,11 +262,16 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
     return score <= 49 ? "DANGEROUS" : "HIGH_RISK";
   }
 
-  // §3: an OTP request is a high-severity signal on its own, but only
-  // escalates to HIGH_RISK when the page is not an official destination.
-  if (ids.has("page-otp-collection") && !official) {
+  // OTP combined with brand impersonation is a strong phishing pattern, so
+  // it still escalates even though OTP alone does not.
+  if (ids.has("corr-impersonation-otp")) {
     return score <= 49 ? "DANGEROUS" : "HIGH_RISK";
   }
+
+  // OTP is deliberately not a standalone escalation. Banks and 3-D Secure
+  // checkout flows collect OTPs in browser forms, so an OTP field on its own
+  // must stay supporting evidence. Phishing OTP pages escalate through
+  // impersonation, off-domain submission, or pressure correlations instead.
 
   if (relationship === "lookalike" || relationship === "brand-in-subdomain") {
     if (score <= 49) return "DANGEROUS";

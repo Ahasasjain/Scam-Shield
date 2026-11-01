@@ -47,12 +47,15 @@ export const urlRules: DetectionRule[] = [
     id: "url-excessive-length",
     name: "Excessive URL length",
     description:
-      "Very long URLs can hide the real destination. Weak signal on its own.",
+      "Very long URLs can hide the real destination. Weak signal on its own; ordinary course, search, and checkout URLs are routinely this long.",
     severity: "low",
     points: 2,
     category: "url",
     evaluate: ({ urlSignals }) => ({
-      matched: urlSignals.urlLength > 120,
+      // 120 characters is routine for a course slug, a search result, or a
+      // checkout return URL. Keep this for genuinely exceptional lengths so
+      // it cannot become a false-positive tax on normal sites.
+      matched: urlSignals.urlLength > 200,
       explanation: `URL is ${urlSignals.urlLength} characters long.`,
     }),
   },

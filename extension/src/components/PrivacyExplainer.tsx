@@ -12,7 +12,7 @@ import { useState } from "react";
 const ANALYSED: Array<{ title: string; body: string }> = [
   {
     title: "The address you visited",
-    body: "Hostname, domain, whether the page uses HTTPS, URL length and structure, and the page path with sensitive segments redacted.",
+    body: "Hostname, domain, whether the page uses HTTPS, URL length and structure, and the page path. Sensitive path segments are redacted before AI analysis; the URL itself is used for threat lookup.",
   },
   {
     title: "The shape of the page",
@@ -28,7 +28,7 @@ const ANALYSED: Array<{ title: string; body: string }> = [
   },
   {
     title: "Threat intelligence",
-    body: "The domain is checked against Google Safe Browsing, the OpenPhish feed, and a small built-in list of known lookalike domains.",
+    body: "The page URL and domain are checked against Google Safe Browsing, the OpenPhish feed, and a small built-in list of known lookalike domains.",
   },
 ];
 
@@ -89,12 +89,14 @@ export function PrivacyExplainer() {
               What leaves your device
             </h3>
             <p>
-              Only the sanitised security metadata above is sent to the
-              ScamShield analysis service, and only when the local evidence
-              shows a case is genuinely ambiguous. Query strings, URL
-              fragments, and sensitive path segments such as password-reset
-              tokens or email addresses are redacted before anything is
-              transmitted.
+              The page URL and domain are sent to the ScamShield analysis
+              service for threat lookup whenever a fresh scan runs. When local
+              evidence matches the AI-trigger rules, sanitised security
+              metadata is sent to the same service and forwarded to the AI
+              provider. Query strings, URL fragments, and sensitive path
+              segments such as password-reset tokens or email addresses are
+              redacted before AI analysis; the threat lookup uses the URL
+              itself.
             </p>
           </section>
 
@@ -104,9 +106,10 @@ export function PrivacyExplainer() {
             </h3>
             <p>
               AI is a second opinion, not the detector. It is only consulted
-              when deterministic evidence is ambiguous, and it can never
-              downgrade a confirmed threat-intelligence match. Ordinary
-              browsing of legitimate sites does not trigger an AI call.
+              when local evidence matches the AI-trigger rules, and it can
+              never downgrade a confirmed threat-intelligence match or a
+              deterministic finding. Ordinary pages without those signals do
+              not trigger an AI call.
             </p>
           </section>
 

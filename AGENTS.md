@@ -94,6 +94,18 @@ Phone numbers are requested by nearly every checkout and signup form. Treating t
 stop condition was a mass false-positive source (spec §3, §21 rule 8). Don't merge the
 tiers.
 
+OTP and CVV being in `HIGH_IMPACT_KINDS` means they can interrupt a submit **on a page
+already rated high-risk** — it does not make them standalone phishing evidence. Banks and
+3-D Secure checkouts legitimately collect both in browser forms. `page-otp-collection` is
+low severity (6 points) and is suppressed on official/trusted domains; there is deliberately
+no standalone CVV rule. Escalate them only through impersonation, off-domain submission, or
+pressure correlations. Do not reintroduce "never legitimate" logic for either kind.
+
+Long URLs are routine (course slugs, search results, checkout return URLs).
+`url-excessive-length` is 2 points above 200 characters, and a long URL alone must never
+trigger `corr-weak-url-credentials`; that correlation requires a more structural URL
+anomaly in addition.
+
 ## Scan deduplication (spec §17, §19)
 
 The background worker caches its last successful result in `lastScanByTab` (in-memory

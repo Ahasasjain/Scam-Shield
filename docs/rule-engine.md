@@ -112,7 +112,7 @@ Source: [`extension/src/services/scanner/urlAnalyzer.ts`](../extension/src/servi
 
 | Rule id                   | Severity | Points | What it detects                                                                                                                                                                  |
 | ------------------------- | -------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url-excessive-length`    | low      | 6      | URL longer than 120 characters — common in obfuscated phishing links.                                                                                                            |
+| `url-excessive-length`    | low      | 2      | URL longer than 200 characters. Long course, search, and checkout URLs are routine, so this is never enough to correlate on its own.                                             |
 | `url-ip-host`             | high     | 18     | Host is a raw IPv4 address (e.g. `http://192.168.1.1/login`). Legitimate brands almost never serve login pages from bare IPs.                                                    |
 | `url-suspicious-tld`      | medium   | 10     | TLD is in a list of frequently-abused suffixes (`zip`, `mov`, `tk`, `ml`, `xyz`, `top`, …). Not a verdict on its own — many legitimate sites use these TLDs.                     |
 | `url-punycode`            | high     | 16     | Hostname contains `xn--` (punycode). Used to render lookalike characters that mimic trusted brands.                                                                              |
@@ -149,6 +149,7 @@ Source: [`extension/src/services/scanner/redirectAnalyzer.ts`](../extension/src/
 | `page-urgency-language`  | medium   | 10     | Two or more urgency phrases detected in visible body text (e.g. "act now", "account suspended", "immediate action required").         |
 | `page-giveaway-patterns` | high     | 16     | Any giveaway / prize language ("you've won", "claim your reward", "free iPhone").                                                     |
 | `page-fake-warnings`     | critical | 26     | Any fake security warning pattern ("your computer has a virus", "browser has been blocked"). Imitates OS or browser security dialogs. |
+| `page-otp-collection`    | low      | 6      | An OTP input is present on a non-brand-owned page. Common on legitimate bank and 3-D Secure flows; supporting evidence only, never a standalone high-risk verdict. |
 
 **Why these are independent checks, not a single "phishy content" score:**
 
@@ -268,6 +269,8 @@ False positives are the most damaging failure mode for a security tool. The engi
 3. **The "HTTPS ≠ safe" stance is hard-coded into the UI** ([`RecommendationCard.tsx`](../extension/src/components/RecommendationCard.tsx)). The "safe" label is "No significant indicators detected" — never "Safe".
 4. **Skipped rules are recorded, not silently dropped.** The `RuleEngineResult.skippedRuleIds` array reports which rules were skipped because their signals weren't collected. A future improvement can render a "5 of 15 rules could not be evaluated" banner.
 5. **Failing rules never break the scan.** `runRuleEngine` wraps each `evaluate` in a try/catch and records the failure as a skip. A bug in one rule can't prevent other rules from running.
+6. **OTP and CVV are not standalone phishing signals.** Banks and 3-D Secure checkout flows legitimately collect both in browser forms. OTP is low severity and suppressed on brand-owned domains; there is no standalone CVV rule. They escalate only through impersonation, off-domain submission, or pressure correlations.
+7. **Long URLs are routine.** `url-excessive-length` only fires above 200 characters, and a long URL alone must never produce the "suspicious URL structure on a credential page" correlation. That correlation requires at least one structural URL anomaly plus a second anomaly.
 
 ---
 
