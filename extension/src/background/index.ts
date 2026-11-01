@@ -326,12 +326,13 @@ async function handleScanWebsite(
   const correlationFactors = evaluateCorrelations(baseFactors, {
     domainIdentity,
     threatMatch: threat.match,
+    url: validated.url,
   });
   const allFactors = [...baseFactors, ...correlationFactors];
   const { score, riskLevel, breakdown } = calculateScore(
     [...ruleFactors, ...threatFactors],
     aiFactors,
-    { domainIdentity },
+    { domainIdentity, url: validated.url },
   );
 
   // 7. Final verdict from evidence + coverage (§29–§30).

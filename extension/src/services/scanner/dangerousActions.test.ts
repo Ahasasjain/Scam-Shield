@@ -217,10 +217,10 @@ describe("correlation with new signals (spec §11)", () => {
     expect(bonuses.map((b) => b.id)).toContain("corr-weak-url-credentials");
   });
 
-  it("combines UPI collection with a payment form on an unknown domain (§14)", () => {
+  it("combines fake-KYC/refund language with a payment form on an unknown domain (§14)", () => {
     const factors = [
-      { id: "page-upi-collection", title: "t", description: "d", severity: "medium" as const, points: 16, source: "rule" as const },
-      { id: "page-payment-form", title: "t", description: "d", severity: "medium" as const, points: 14, source: "rule" as const },
+      { id: "page-fake-verification", title: "t", description: "d", severity: "medium" as const, points: 10, source: "rule" as const },
+      { id: "page-payment-form", title: "t", description: "d", severity: "medium" as const, points: 5, source: "rule" as const },
     ];
 
     const bonuses = evaluateCorrelations(factors, {
@@ -236,10 +236,29 @@ describe("correlation with new signals (spec §11)", () => {
     expect(bonuses.map((b) => b.id)).toContain("corr-upi-refund-scam");
   });
 
-  it("does not fire the UPI scam bonus on an official brand domain", () => {
+  it("does not call a normal UPI checkout a refund scam", () => {
     const factors = [
-      { id: "page-upi-collection", title: "t", description: "d", severity: "medium" as const, points: 16, source: "rule" as const },
-      { id: "page-payment-form", title: "t", description: "d", severity: "medium" as const, points: 14, source: "rule" as const },
+      { id: "page-upi-collection", title: "t", description: "d", severity: "medium" as const, points: 8, source: "rule" as const },
+      { id: "page-payment-form", title: "t", description: "d", severity: "low" as const, points: 5, source: "rule" as const },
+    ];
+
+    const bonuses = evaluateCorrelations(factors, {
+      domainIdentity: {
+        hostname: "shop.example",
+        registrableDomain: "example",
+        publicSuffix: "example",
+        organizationDomain: "example",
+        relationship: "unrelated",
+      },
+    });
+
+    expect(bonuses.map((b) => b.id)).not.toContain("corr-upi-refund-scam");
+  });
+
+  it("does not fire the fake-KYC bonus on an official brand domain", () => {
+    const factors = [
+      { id: "page-fake-verification", title: "t", description: "d", severity: "medium" as const, points: 10, source: "rule" as const },
+      { id: "page-payment-form", title: "t", description: "d", severity: "medium" as const, points: 5, source: "rule" as const },
     ];
 
     const bonuses = evaluateCorrelations(factors, {

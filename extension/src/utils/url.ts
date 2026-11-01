@@ -8,29 +8,9 @@
  */
 
 import { getRegistrableDomain } from "@/utils/domainIdentity";
+import { isSuspiciousTld } from "@/utils/tlds";
 
-const SUSPICIOUS_TLDS = new Set([
-  "zip",
-  "mov",
-  "tk",
-  "ml",
-  "ga",
-  "cf",
-  "gq",
-  "top",
-  "xyz",
-  "club",
-  "loan",
-  "work",
-  "click",
-  "link",
-  "fit",
-  "rest",
-  "cam",
-  "quest",
-  "cfd",
-  "sbs",
-]);
+export { isSuspiciousTld } from "@/utils/tlds";
 
 const URL_SHORTENERS = new Set([
   "bit.ly",
@@ -78,6 +58,12 @@ export interface ParsedUrlInfo {
   registrableDomain: string;
   isHttps: boolean;
   isIpHost: boolean;
+  /**
+   * RFC1918 / loopback / link-local / CGNAT literal. A raw IP is a meaningful
+   * phishing signal on the public internet, but `http://192.168.1.1` is the
+   * normal way to reach a home router's admin page.
+   */
+  isPrivateIpHost: boolean;
   urlLength: number;
   subdomainDepth: number;
   hyphenCount: number;
@@ -85,6 +71,37 @@ export interface ParsedUrlInfo {
   tld: string;
   pathLength: number;
   suspiciousTld: boolean;
+}
+
+function isPrivateIpv4(hostname: string): boolean {
+  const match = IPV4_PATTERN.exec(hostname);
+  if (!match) return false;
+  const octets = match.slice(1).map(Number);
+  const [a, b] = octets;
+  if (octets.some((octet) => octet > 255)) return false;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b !== undefined && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19))
+  );
+}
+
+function isPrivateIpv6(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "::" || host === "::1") return true;
+  return (
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("fe8") ||
+    host.startsWith("fe9") ||
+    host.startsWith("fea") ||
+    host.startsWith("feb")
+  );
 }
 
 export type ParsedUrl = ParsedUrlInfo | { valid: false; reason: string };
@@ -107,6 +124,9 @@ export function parseUrl(rawUrl: string): ParsedUrl {
   // reputation and must hit the url-ip-host rule instead of being parsed as
   // ordinary domains.
   const isIpHost = IPV4_PATTERN.test(hostname) || hostname.includes(":");
+  const isPrivateIpHost = isIpHost
+    ? isPrivateIpv4(hostname) || isPrivateIpv6(hostname)
+    : false;
   const parts = hostname.split(".");
   const tld = parts.length > 1 ? (parts.at(-1) ?? "") : "";
   const registrableDomain = getRegistrableDomain(hostname) ?? hostname;
@@ -119,18 +139,23 @@ export function parseUrl(rawUrl: string): ParsedUrl {
     registrableDomain,
     isHttps: url.protocol === "https:",
     isIpHost,
+    isPrivateIpHost,
     urlLength: url.href.length,
     subdomainDepth: Math.max(0, parts.length - 2),
-    hyphenCount: (hostname.match(/-/g) ?? []).length,
+    // Hyphens inside an IDN's punycode label are encoding syntax, not
+    // evidence of a hyphen-stuffed phishing hostname.
+    hyphenCount: (
+      hostname
+        .split(".")
+        .filter((label) => !label.startsWith("xn--"))
+        .join(".")
+        .match(/-/g) ?? []
+    ).length,
     hasPunycode: hostname.includes("xn--"),
     tld,
     pathLength: url.pathname.length,
     suspiciousTld: isSuspiciousTld(tld),
   };
-}
-
-export function isSuspiciousTld(tld: string): boolean {
-  return SUSPICIOUS_TLDS.has(tld.toLowerCase());
 }
 
 export function isUrlShortener(hostname: string): boolean {

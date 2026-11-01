@@ -68,8 +68,11 @@ export const urlRules: DetectionRule[] = [
     points: 18,
     category: "url",
     evaluate: ({ urlSignals }) => ({
-      matched: urlSignals.isIpHost,
-      explanation: `Host is a raw IP address (${urlSignals.hostname}).`,
+      matched: urlSignals.isIpHost && !urlSignals.isPrivateIpHost,
+      explanation:
+        urlSignals.isIpHost && !urlSignals.isPrivateIpHost
+          ? `Host is a raw public IP address (${urlSignals.hostname}).`
+          : undefined,
     }),
   },
   {
@@ -89,9 +92,9 @@ export const urlRules: DetectionRule[] = [
     id: "url-punycode",
     name: "Punycode domain",
     description:
-      "Punycode (xn--) can render lookalike characters that visually imitate trusted domains.",
-    severity: "medium",
-    points: 12,
+      "Punycode (xn--) can render lookalike characters that visually imitate trusted domains, but it is also the normal encoding for legitimate internationalized domains. Weak supporting evidence only.",
+    severity: "low",
+    points: 3,
     category: "url",
     evaluate: ({ urlSignals }) => ({
       matched: urlSignals.hasPunycode,

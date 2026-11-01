@@ -32,6 +32,14 @@ const EVIDENCE_GROUPS = {
   pageContent: { label: "Page content", cap: 30 },
   transport: { label: "HTTPS & transport", cap: 20 },
   redirects: { label: "Redirects", cap: 15 },
+  /**
+   * AI findings are advisory by design (spec §15: AI never decides). A
+   * speculative 40-point indicator used to land in domainIdentity and could
+   * push an otherwise clean page into SUSPICIOUS. Capping the whole AI group
+   * keeps it visible in the explanation without letting model output decide
+   * the verdict.
+   */
+  aiAdvisory: { label: "AI advisory", cap: 10 },
 } as const;
 
 type EvidenceGroupKey = keyof typeof EVIDENCE_GROUPS;
@@ -39,6 +47,7 @@ type EvidenceGroupKey = keyof typeof EVIDENCE_GROUPS;
 /** Maps rule ids to their evidence group. */
 function groupOf(factorId: string): EvidenceGroupKey {
   if (factorId.startsWith("threat-")) return "threatIntel";
+  if (factorId.startsWith("ai-")) return "aiAdvisory";
   if (
     factorId === "url-brand-in-subdomain" ||
     factorId === "url-lookalike-domain" ||

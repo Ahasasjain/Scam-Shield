@@ -1,4 +1,22 @@
-import type { DetectionRule } from "./ruleEngine";
+import type { DetectionRule, ScanContext } from "./ruleEngine";
+
+/**
+ * RFC1918 / loopback / link-local / mDNS / single-label intranet hosts.
+ * Plain HTTP is normal on a router admin page; it is not normal on the public
+ * internet. The raw-IP rule already skips private literals — this helper keeps
+ * the password-over-HTTP rule consistent with it.
+ */
+function isLocalNetworkHost(urlSignals: ScanContext["urlSignals"]): boolean {
+  const hostname = urlSignals.hostname.toLowerCase();
+  return (
+    urlSignals.isPrivateIpHost === true ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    !hostname.includes(".")
+  );
+}
+
 export const domainRules: DetectionRule[] = [
   {
     id: "domain-newly-registered",
@@ -6,7 +24,7 @@ export const domainRules: DetectionRule[] = [
     description:
       "The domain appears to have been registered recently. Domain age is supporting evidence only and is not proof of fraud.",
     severity: "medium",
-    points: 8,
+    points: 6,
     category: "domain",
     evaluate: ({ domainSignals }) => ({
       matched:
@@ -47,9 +65,17 @@ export const httpsRules: DetectionRule[] = [
     severity: "critical",
     points: 28,
     category: "https",
-    evaluate: ({ pageSignals, urlSignals }) => ({
-      matched: !urlSignals.isHttps && (pageSignals?.hasPasswordFieldsOnHttp ?? false),
-      explanation: "Password inputs served over plain HTTP.",
-    }),
+    evaluate: ({ pageSignals, urlSignals }) => {
+      const matched =
+        !urlSignals.isHttps &&
+        (pageSignals?.hasPasswordFieldsOnHttp ?? false) &&
+        !isLocalNetworkHost(urlSignals);
+      return {
+        matched,
+        explanation: matched
+          ? "Password inputs served over plain HTTP."
+          : undefined,
+      };
+    },
   },
 ];

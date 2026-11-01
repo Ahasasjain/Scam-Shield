@@ -25,7 +25,8 @@ export type SensitiveKind =
   | "cvv"
   | "upi"
   | "banking"
-  | "personal";
+  | "personal"
+  | "contact";
 
 /** §3 sensitive categories we can detect structurally. */
 export const SENSITIVE_KINDS: readonly SensitiveKind[] = [
@@ -36,6 +37,7 @@ export const SENSITIVE_KINDS: readonly SensitiveKind[] = [
   "upi",
   "banking",
   "personal",
+  "contact",
 ];
 
 export interface FormActionSignal {
@@ -99,6 +101,8 @@ export interface CollectedPageSignals {
   urgencyLanguageCount: number;
   giveawayPatterns: number;
   fakeSecurityWarnings: number;
+  /** §6: fake KYC / refund / verification-pressure language. */
+  fakeVerificationPatterns: number;
   externalScriptOrigins: string[];
   formActions: FormActionSignal[];
   /** §3: union of sensitive categories present anywhere on the page. */
@@ -167,7 +171,7 @@ const BANKING_SELECTORS = [
   'input[name*="iban" i]',
 ];
 
-/** Sensitive personal information: national ids, DOB, full address. */
+/** Sensitive personal information: national IDs and dates of birth. */
 const PERSONAL_SELECTORS = [
   'input[name*="aadhaar" i]',
   'input[id*="aadhaar" i]',
@@ -183,10 +187,16 @@ const PERSONAL_SELECTORS = [
   'input[name*="dob" i]',
   'input[name*="birthdate" i]',
   'input[name*="birth date" i]',
-  // A phone/mobile number is personal data and is REPORTED as such, but it is
-  // deliberately NOT high-impact: nearly every checkout and signup form asks
-  // for one, so blocking submissions on it would be a mass false positive
-  // (spec §3, §21 rule 8).
+];
+
+/**
+ * Contact details. Collected so the extension can report the category, but
+ * deliberately kept out of both `HIGH_IMPACT_KINDS` and the scored
+ * `page-sensitive-personal-data` rule: nearly every legitimate checkout and
+ * signup form asks for a phone number. Scoring it as sensitive personal data
+ * put ordinary checkouts 14 points closer to a false SUSPICIOUS verdict.
+ */
+const CONTACT_SELECTORS = [
   'input[type="tel"]',
   'input[name*="mobile" i]',
   'input[name*="phone" i]',
@@ -204,15 +214,17 @@ const KIND_SELECTORS: Array<[SensitiveKind, string[]]> = [
   ["upi", UPI_SELECTORS],
   ["banking", BANKING_SELECTORS],
   ["personal", PERSONAL_SELECTORS],
+  ["contact", CONTACT_SELECTORS],
 ];
 
 /**
  * Categories that make a form high-impact enough to interrupt submission.
  *
- * `personal` is intentionally excluded: phone numbers and dates of birth are
- * personal data worth reporting, but they are requested by the majority of
- * legitimate sites, so treating them as a stop condition would train users to
- * dismiss the warning (spec §3: minimise false positives).
+ * `personal` and `contact` are intentionally excluded: dates of birth,
+ * government IDs, and phone numbers are reported as evidence, but they are
+ * requested by the majority of legitimate sites. Treating them as a stop
+ * condition would train users to dismiss the warning (spec §3: minimise false
+ * positives). Only the high-impact kinds below interrupt a submission.
  *
  * `banking` is also excluded. Account / routing / IBAN-style fields appear on
  * legitimate bank logins AND on retailer checkout and billing pages, and the
@@ -633,6 +645,7 @@ function kindLabels(kinds: SensitiveKind[]): string {
     upi: "UPI payment information",
     banking: "banking credentials",
     personal: "sensitive personal information",
+    contact: "contact information",
   };
   return kinds.map((kind) => readable[kind]).join(", ");
 }
@@ -851,10 +864,62 @@ function readVisibleText(): string {
   }
 }
 
-/** Registrable-domain heuristic for "is this a different site entirely". */
+/**
+ * Approximate registrable domain for the legacy aggregate counters.
+ *
+ * The content script is a single self-contained chunk (no imports), so it
+ * cannot use the PSL-backed `getRegistrableDomain` in domainIdentity.ts. The
+ * rule engine and trusted-destination helper use that real PSL comparison for
+ * verdicts; this counter only has to avoid the obvious `chase.co.uk` vs
+ * `evil.co.uk` mistake.
+ */
+const MULTI_PART_SUFFIXES = new Set([
+  "co.uk",
+  "org.uk",
+  "ac.uk",
+  "gov.uk",
+  "com.au",
+  "net.au",
+  "org.au",
+  "co.jp",
+  "ne.jp",
+  "or.jp",
+  "co.in",
+  "net.in",
+  "org.in",
+  "com.br",
+  "com.mx",
+  "com.ar",
+  "co.nz",
+  "co.za",
+  "com.sg",
+  "com.tr",
+  "com.cn",
+  "com.hk",
+  "com.tw",
+  "co.kr",
+  "co.id",
+  "com.my",
+  "com.ph",
+  "com.vn",
+  "com.pk",
+  "com.bd",
+  "com.sa",
+  "com.ae",
+  "co.il",
+  "com.eg",
+  "com.ng",
+  "co.ke",
+  "com.ua",
+]);
+
 function baseDomain(hostname: string): string {
   const parts = hostname.toLowerCase().split(".");
-  return parts.slice(-2).join(".");
+  const lastTwo = parts.slice(-2).join(".");
+  if (parts.length >= 3 && MULTI_PART_SUFFIXES.has(lastTwo)) {
+    return parts.slice(-3).join(".");
+  }
+  return lastTwo;
 }
 
 function collectSignals(): CollectedPageSignals {
@@ -949,10 +1014,9 @@ function collectSignals(): CollectedPageSignals {
     ),
     urgencyLanguageCount: countMatches(bodyText, URGENCY_PATTERNS),
     // §14: fake KYC / refund lures count with the deceptive-content signal.
-    giveawayPatterns:
-      countMatches(bodyText, GIVEAWAY_PATTERNS) +
-      countMatches(bodyText, FAKE_VERIFICATION_PATTERNS),
+    giveawayPatterns: countMatches(bodyText, GIVEAWAY_PATTERNS),
     fakeSecurityWarnings: countMatches(bodyText, FAKE_WARNING_PATTERNS),
+    fakeVerificationPatterns: countMatches(bodyText, FAKE_VERIFICATION_PATTERNS),
     externalScriptOrigins,
     formActions,
     sensitiveKinds: pageKinds,

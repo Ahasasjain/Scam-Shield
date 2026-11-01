@@ -33,10 +33,24 @@ describe("parseUrl", () => {
     expect(parseUrl("ftp://files.example.com").valid).toBe(false);
   });
 
-  it("detects IP hosts", () => {
+  it("detects IP hosts and distinguishes private ranges", () => {
     const result = parseUrl("http://192.168.1.1/login");
     expect(result.valid).toBe(true);
-    if (result.valid) expect(result.isIpHost).toBe(true);
+    if (result.valid) {
+      expect(result.isIpHost).toBe(true);
+      expect(result.isPrivateIpHost).toBe(true);
+    }
+
+    const publicIp = parseUrl("http://93.184.216.34/login");
+    expect(publicIp.valid).toBe(true);
+    if (publicIp.valid) {
+      expect(publicIp.isIpHost).toBe(true);
+      expect(publicIp.isPrivateIpHost).toBe(false);
+    }
+
+    const loopbackV6 = parseUrl("http://[::1]:8080/admin");
+    expect(loopbackV6.valid).toBe(true);
+    if (loopbackV6.valid) expect(loopbackV6.isPrivateIpHost).toBe(true);
   });
 
   it("detects punycode domains", () => {

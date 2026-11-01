@@ -3,6 +3,8 @@
 // declaration (in a .d.ts consumed via tsconfig include) fixes that.
 import psl from "psl";
 
+import { isSuspiciousTld } from "@/utils/tlds";
+
 /**
  * Domain identity module — the single source of truth for deciding whether a
  * hostname genuinely belongs to a claimed brand (docs/rule-engine.md).
@@ -31,9 +33,21 @@ export const BRANDS: readonly BrandDefinition[] = [
       "google.com",
       "google.co.in",
       "google.co.uk",
+      "google.co.jp",
       "google.de",
+      "google.fr",
+      "google.ca",
+      "google.com.au",
+      "google.es",
+      "google.it",
+      "google.nl",
+      "google.se",
+      "google.pl",
       "youtube.com",
+      "youtu.be",
+      "youtube-nocookie.com",
       "gmail.com",
+      "goo.gl",
     ],
   },
   {
@@ -42,15 +56,16 @@ export const BRANDS: readonly BrandDefinition[] = [
     officialDomains: [
       "facebook.com",
       "fb.com",
-      "instagram.com",
-      "whatsapp.com",
+      "fb.me",
+      "m.me",
+      "messenger.com",
       "meta.com",
     ],
   },
   {
     id: "paypal",
     names: ["paypal", "paypa1", "pay pal"],
-    officialDomains: ["paypal.com"],
+    officialDomains: ["paypal.com", "paypal.me"],
   },
   {
     id: "razorpay",
@@ -67,10 +82,16 @@ export const BRANDS: readonly BrandDefinition[] = [
     names: ["microsoft", "micrsoft", "microsft"],
     officialDomains: [
       "microsoft.com",
+      "microsoftonline.com",
+      "microsoft365.com",
       "live.com",
       "office.com",
+      "office.net",
       "outlook.com",
       "bing.com",
+      "sharepoint.com",
+      "onedrive.com",
+      "azure.com",
       "linkedin.com",
     ],
   },
@@ -82,7 +103,29 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "amazon",
     names: ["amazon", "amazn"],
-    officialDomains: ["amazon.com", "amazon.in", "amazon.co.uk", "primevideo.com"],
+    officialDomains: [
+      "amazon.com",
+      "amazon.in",
+      "amazon.co.uk",
+      "amazon.co.jp",
+      "amazon.de",
+      "amazon.fr",
+      "amazon.ca",
+      "amazon.com.au",
+      "amazon.es",
+      "amazon.it",
+      "amazon.nl",
+      "amazon.se",
+      "amazon.pl",
+      "amazon.com.br",
+      "amazon.com.mx",
+      "amazon.ae",
+      "amazon.sa",
+      "amazon.sg",
+      "amazon.eg",
+      "amazon.com.tr",
+      "primevideo.com",
+    ],
   },
   {
     id: "netflix",
@@ -92,17 +135,17 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "instagram",
     names: ["instagram", "instgram"],
-    officialDomains: ["instagram.com"],
+    officialDomains: ["instagram.com", "instagr.am"],
   },
   {
     id: "whatsapp",
     names: ["whatsapp", "whatspp"],
-    officialDomains: ["whatsapp.com"],
+    officialDomains: ["whatsapp.com", "wa.me"],
   },
   {
     id: "linkedin",
     names: ["linkedin", "linkdin"],
-    officialDomains: ["linkedin.com"],
+    officialDomains: ["linkedin.com", "lnkd.in"],
   },
   {
     id: "coinbase",
@@ -127,7 +170,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "chase",
     names: ["chase"],
-    officialDomains: ["chase.com"],
+    officialDomains: ["chase.com", "chase.co.uk"],
   },
   {
     id: "hsbc",
@@ -157,7 +200,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "x",
     names: ["twitter", "twiter"],
-    officialDomains: ["x.com", "twitter.com"],
+    officialDomains: ["x.com", "twitter.com", "t.co"],
   },
   {
     id: "yahoo",
@@ -182,17 +225,17 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "reddit",
     names: ["reddit", "reditt"],
-    officialDomains: ["reddit.com"],
+    officialDomains: ["reddit.com", "redd.it"],
   },
   {
     id: "discord",
     names: ["discord", "disscord"],
-    officialDomains: ["discord.com"],
+    officialDomains: ["discord.com", "discord.gg", "discordapp.com"],
   },
   {
     id: "telegram",
     names: ["telegram", "telegrm"],
-    officialDomains: ["telegram.org", "t.me"],
+    officialDomains: ["telegram.org", "telegram.me", "t.me"],
   },
   {
     id: "adobe",
@@ -232,7 +275,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "walmart",
     names: ["walmart", "wallmart"],
-    officialDomains: ["walmart.com"],
+    officialDomains: ["walmart.com", "walmart.ca", "walmart.co.uk"],
   },
   {
     id: "alibaba",
@@ -307,7 +350,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "disney",
     names: ["disney", "disny"],
-    officialDomains: ["disney.com", "disneyplus.com"],
+    officialDomains: ["disney.com", "disney.co.uk", "disneyplus.com"],
   },
   {
     id: "hbo",
@@ -317,7 +360,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "spotify",
     names: ["spotify", "spotfy"],
-    officialDomains: ["spotify.com"],
+    officialDomains: ["spotify.com", "spotify.link"],
   },
   {
     id: "twitch",
@@ -352,12 +395,12 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "nintendo",
     names: ["nintendo", "nintento"],
-    officialDomains: ["nintendo.com"],
+    officialDomains: ["nintendo.com", "nintendo.co.jp"],
   },
   {
     id: "fedex",
     names: ["fedex", "fedx"],
-    officialDomains: ["fedex.com"],
+    officialDomains: ["fedex.com", "fedex.co.uk"],
   },
   {
     id: "ups",
@@ -537,9 +580,17 @@ export function similarity(a: string, b: string): number {
   return 1 - (prev[n] ?? 0) / Math.max(m, n);
 }
 
-/** Configurable threshold — tuned by tests, not hard-coded magic (§7). */
-export const LOOKALIKE_HIGH_SIMILARITY = 0.85;
-export const LOOKALIKE_MODERATE_SIMILARITY = 0.7;
+/**
+ * Configurable thresholds — tuned by tests, not hard-coded magic (§7).
+ *
+ * A one-character deletion gives similarity 0.833 for a 6-letter brand, which
+ * is useful typo evidence. A one-character substitution gives 0.8 and collides
+ * with ordinary English words (`apply` vs `apple`, `stack` vs `slack`,
+ * `stream` vs `steam`), so the moderate band starts above that. Exact
+ * homoglyph/typo substitutions (`g00gle`, `paypa1`) still score 1.0.
+ */
+export const LOOKALIKE_HIGH_SIMILARITY = 0.9;
+export const LOOKALIKE_MODERATE_SIMILARITY = 0.81;
 
 // ---------------------------------------------------------------------------
 // The classifier (§5, §6, §7)
@@ -605,6 +656,20 @@ export function classifyDomain(hostname: string, pathname = ""): DomainIdentity 
       if (officialFirstLabel.length < 5) continue;
       // Defensive: a brand never impersonates itself.
       if (officialDomain.toLowerCase() === regLower) continue;
+      // A brand's EXACT label on a normal ccTLD is not impersonation. Google
+      // owns google.co.jp and many other ccTLDs; PayPal owns paypal.me;
+      // Discord owns discord.gg; Walmart owns walmart.ca. The previous code
+      // scored every one of those at 1.0 against the .com allowlist entry and
+      // hard-escalated it to SUSPICIOUS.
+      //
+      // Do NOT skip the same exact label on a high-abuse TLD: paypal.xyz and
+      // google.tk are impersonation, not regional properties. Homoglyph
+      // variants (g00gle) and missing-letter typos (gogle) have a different
+      // raw label and are still scored below.
+      if (firstLabel === officialFirstLabel) {
+        const tld = regLower.split(".").pop() ?? "";
+        if (!isSuspiciousTld(tld)) continue;
+      }
       const score = similarity(
         normalizeDomainLabel(firstLabel),
         normalizeDomainLabel(officialFirstLabel),

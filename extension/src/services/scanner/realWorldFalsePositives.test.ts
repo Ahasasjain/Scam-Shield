@@ -80,6 +80,23 @@ const RETAIL_LOGIN_PAGE: PageSignals = {
   suspiciousDownloadCount: 0,
 };
 
+/**
+ * The fixture below is a retail login page. When it is reused with a Google /
+ * YouTube / Microsoft URL, the form must post back to that page's own origin —
+ * otherwise the test is accidentally asserting that an unrelated-domain
+ * credential POST is benign.
+ */
+function sameOriginLoginPage(url: string): PageSignals {
+  return {
+    ...RETAIL_LOGIN_PAGE,
+    formActions: (RETAIL_LOGIN_PAGE.formActions ?? []).map((form) => ({
+      ...form,
+      actionOrigin: new URL(url).origin,
+      isCrossOrigin: false,
+    })),
+  };
+}
+
 function contextFor(url: string, pageSignals?: PageSignals): ScanContext {
   const identity = classifyDomain(new URL(url).hostname, new URL(url).pathname);
   return {
@@ -133,7 +150,7 @@ describe("real-world false positive: amazon.in OpenID sign-in", () => {
   });
 
   it("does not flag the official sign-in page as suspicious", () => {
-    const { verdict } = verdictFor(AMAZON_SIGNIN, RETAIL_LOGIN_PAGE);
+    const { verdict } = verdictFor(AMAZON_SIGNIN, sameOriginLoginPage(AMAZON_SIGNIN));
     expect(verdict).not.toBe("SUSPICIOUS");
     expect(verdict).not.toBe("HIGH_RISK");
     expect(verdict).not.toBe("DANGEROUS");
@@ -141,7 +158,7 @@ describe("real-world false positive: amazon.in OpenID sign-in", () => {
   });
 
   it("does not claim impersonation evidence for amazon.in", () => {
-    const { factors } = verdictFor(AMAZON_SIGNIN, RETAIL_LOGIN_PAGE);
+    const { factors } = verdictFor(AMAZON_SIGNIN, sameOriginLoginPage(AMAZON_SIGNIN));
     const ids = factors.map((f) => f.id);
     expect(ids).not.toContain("url-lookalike-domain");
     expect(ids).not.toContain("url-lookalike-domain-strong");
@@ -150,7 +167,7 @@ describe("real-world false positive: amazon.in OpenID sign-in", () => {
 
   it("treats long URL + encoding + login form as weak evidence only", () => {
     // These three DO fire — that is correct, they are genuine observations.
-    const { factors } = verdictFor(AMAZON_SIGNIN, RETAIL_LOGIN_PAGE);
+    const { factors } = verdictFor(AMAZON_SIGNIN, sameOriginLoginPage(AMAZON_SIGNIN));
     const ids = factors.map((f) => f.id);
     expect(ids).toContain("url-excessive-length");
     expect(ids).toContain("page-login-form");
@@ -169,12 +186,12 @@ describe("real-world false positive: YouTube watch URL", () => {
   it("does not flag a YouTube watch URL", () => {
     // A real scan collects page signals, so model that. (Without page
     // analysis the honest verdict is UNKNOWN — asserted separately below.)
-    const { verdict } = verdictFor(YOUTUBE_WATCH, RETAIL_LOGIN_PAGE);
+    const { verdict } = verdictFor(YOUTUBE_WATCH, sameOriginLoginPage(YOUTUBE_WATCH));
     expect(["SAFE", "LOW_RISK"]).toContain(verdict);
   });
 
   it("produces no lookalike factor at all", () => {
-    const { factors } = verdictFor(YOUTUBE_WATCH, RETAIL_LOGIN_PAGE);
+    const { factors } = verdictFor(YOUTUBE_WATCH, sameOriginLoginPage(YOUTUBE_WATCH));
     expect(factors.map((f) => f.id)).not.toContain("url-lookalike-domain-strong");
   });
 });
@@ -280,7 +297,7 @@ describe("official domains are resilient to structural noise (spec §4)", () => 
     ["https://www.netflix.com/browse?trackId=1234567890"],
     ["https://accounts.google.com/ServiceLogin?service=foo&passive=true&continue=https%3A%2F%2Fwww.google.com"],
   ])("keeps %s at low risk or better", (url) => {
-    const { verdict } = verdictFor(url, RETAIL_LOGIN_PAGE);
+    const { verdict } = verdictFor(url, sameOriginLoginPage(url));
     expect(["SAFE", "LOW_RISK"]).toContain(verdict);
   });
 

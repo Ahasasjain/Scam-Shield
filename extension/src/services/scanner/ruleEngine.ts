@@ -13,6 +13,8 @@ export interface ScanContext {
     registrableDomain: string;
     isHttps: boolean;
     isIpHost: boolean;
+    /** Optional for compatibility with hand-built test contexts. */
+    isPrivateIpHost?: boolean;
     urlLength: number;
     subdomainDepth: number;
     hyphenCount: number;
@@ -30,6 +32,8 @@ export interface ScanContext {
     urgencyLanguageCount: number;
     giveawayPatterns: number;
     fakeSecurityWarnings: number;
+    /** Optional for compatibility with page-signal payloads from older builds. */
+    fakeVerificationPatterns?: number;
     externalScriptOrigins: string[];
     formActions?: Array<{
       actionOrigin: string | null;

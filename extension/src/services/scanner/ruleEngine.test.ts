@@ -69,7 +69,7 @@ describe("runRuleEngine", () => {
     expect(factors.some((f) => f.id === "url-punycode")).toBe(true);
   });
 
-  it("flags fake security warnings as critical", () => {
+  it("flags fake security warnings as high severity", () => {
     const { factors } = runRuleEngine(
       makeContext({
         pageSignals: {
@@ -84,7 +84,7 @@ describe("runRuleEngine", () => {
       }),
     );
     const rule = factors.find((f) => f.id === "page-fake-warnings");
-    expect(rule?.severity).toBe("critical");
+    expect(rule?.severity).toBe("high");
   });
 
   it("flags password fields over HTTP as critical", () => {

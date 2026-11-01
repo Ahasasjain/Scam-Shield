@@ -1,3 +1,8 @@
+import {
+  isOffDomainFormAction,
+  isTrustedAuthDestination,
+  isTrustedPaymentDestination,
+} from "@/utils/trustedServices";
 import type { DetectionRule } from "./ruleEngine";
 
 /**
@@ -20,40 +25,47 @@ export const contentRules: DetectionRule[] = [
   },
   {
     id: "page-cross-origin-credentials",
-    name: "Credentials submit to a different website",
+    name: "Credentials submit to an unrelated website",
     description:
-      "This page's password form sends data to a different domain than the one you are visiting — the hallmark of credential-harvesting phishing pages. Legitimate sites keep authentication on their own origin.",
+      "This page's password form sends data to an unrelated registrable domain — the hallmark of credential-harvesting phishing pages. Sibling subdomains and known identity providers are not treated as unrelated.",
     severity: "critical",
     points: 30,
     category: "page",
-    evaluate: ({ pageSignals }) => {
-      const crossOrigin = (pageSignals?.formActions ?? []).find(
-        (f) => f.containsPassword && f.isCrossOrigin,
+    evaluate: ({ pageSignals, urlSignals }) => {
+      const offDomain = (pageSignals?.formActions ?? []).find(
+        (f) =>
+          f.containsPassword &&
+          isOffDomainFormAction(f.actionOrigin, urlSignals.hostname) &&
+          !isTrustedAuthDestination(f.actionOrigin),
       );
       return {
-        matched: crossOrigin !== undefined,
-        explanation: crossOrigin
-          ? `Password form submits to ${crossOrigin.actionOrigin ?? "another origin"}.`
+        matched: offDomain !== undefined,
+        explanation: offDomain
+          ? `Password form submits to unrelated domain ${offDomain.actionOrigin ?? "unknown"}.`
           : undefined,
       };
     },
   },
   {
     id: "page-payment-cross-origin",
-    name: "Payment details submit to a different website",
+    name: "Payment details submit to an unrelated website",
     description:
-      "This page's payment form sends card data to a different domain than the one you are visiting.",
+      "This page's payment form sends card data to an unrelated registrable domain. Hosted payment processors are excluded; unusual destinations are not.",
     severity: "high",
     points: 24,
     category: "page",
-    evaluate: ({ pageSignals }) => {
-      const crossOrigin = (pageSignals?.formActions ?? []).find(
-        (f) => f.containsPaymentFields && f.isCrossOrigin && !f.containsPassword,
+    evaluate: ({ pageSignals, urlSignals }) => {
+      const offDomain = (pageSignals?.formActions ?? []).find(
+        (f) =>
+          f.containsPaymentFields &&
+          !f.containsPassword &&
+          isOffDomainFormAction(f.actionOrigin, urlSignals.hostname) &&
+          !isTrustedPaymentDestination(f.actionOrigin),
       );
       return {
-        matched: crossOrigin !== undefined,
-        explanation: crossOrigin
-          ? `Payment form submits to ${crossOrigin.actionOrigin ?? "another origin"}.`
+        matched: offDomain !== undefined,
+        explanation: offDomain
+          ? `Payment form submits to unrelated domain ${offDomain.actionOrigin ?? "unknown"}.`
           : undefined,
       };
     },
@@ -77,7 +89,7 @@ export const contentRules: DetectionRule[] = [
     description:
       "Scam pages frequently pressure users with urgency ('act now', 'account suspended') to prevent careful review.",
     severity: "medium",
-    points: 10,
+    points: 6,
     category: "page",
     evaluate: ({ pageSignals }) => ({
       matched: (pageSignals?.urgencyLanguageCount ?? 0) >= 2,
@@ -90,7 +102,7 @@ export const contentRules: DetectionRule[] = [
     description:
       "Content promising prizes or rewards for personal data matches known scam patterns.",
     severity: "high",
-    points: 16,
+    points: 12,
     category: "page",
     evaluate: ({ pageSignals }) => ({
       matched: (pageSignals?.giveawayPatterns ?? 0) >= 1,
@@ -102,8 +114,8 @@ export const contentRules: DetectionRule[] = [
     name: "Fake security warning",
     description:
       "The page imitates browser or antivirus security warnings — a common scareware tactic.",
-    severity: "critical",
-    points: 26,
+    severity: "high",
+    points: 16,
     category: "page",
     evaluate: ({ pageSignals }) => ({
       matched: (pageSignals?.fakeSecurityWarnings ?? 0) >= 1,

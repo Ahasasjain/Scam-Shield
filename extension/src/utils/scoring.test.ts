@@ -89,9 +89,13 @@ describe("evaluateCorrelations (§13)", () => {
     expect(bonuses).toHaveLength(0);
   });
 
-  it("unknown domain + credentials + urgency fires moderate correlation", () => {
+  it("unknown domain + credentials + two deception signals fires moderate correlation", () => {
     const bonuses = evaluateCorrelations(
-      [factor("page-login-form", 5), factor("page-urgency-language", 10)],
+      [
+        factor("page-login-form", 5),
+        factor("page-urgency-language", 10),
+        factor("page-fake-warnings", 16),
+      ],
       {
         domainIdentity: {
           hostname: "random-site.example",
@@ -104,6 +108,24 @@ describe("evaluateCorrelations (§13)", () => {
     );
     expect(bonuses.some((b) => b.id === "corr-unknown-credentials-pressure")).toBe(
       true,
+    );
+  });
+
+  it("does not fire the unknown-domain correlation on urgency alone", () => {
+    const bonuses = evaluateCorrelations(
+      [factor("page-login-form", 5), factor("page-urgency-language", 6)],
+      {
+        domainIdentity: {
+          hostname: "random-site.example",
+          registrableDomain: "random-site.example",
+          publicSuffix: "example",
+          organizationDomain: "random-site.example",
+          relationship: "unrelated",
+        },
+      },
+    );
+    expect(bonuses.some((b) => b.id === "corr-unknown-credentials-pressure")).toBe(
+      false,
     );
   });
 
@@ -183,9 +205,12 @@ describe("score bands remain correct (spec §13)", () => {
     expect(result.riskLevel).toBe("critical");
   });
 
-  it("includes AI factors in the total", () => {
+  it("includes AI factors in the total but caps their whole advisory group", () => {
     const aiFactor: RiskFactor = { ...factor("ai-test", 15), source: "ai" };
     const result = calculateScore([], [aiFactor]);
-    expect(result.score).toBe(85);
+    expect(result.score).toBe(90);
+    expect(result.breakdown.find((b) => b.category === "aiAdvisory")?.points).toBe(
+      10,
+    );
   });
 });

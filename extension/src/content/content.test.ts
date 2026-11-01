@@ -91,16 +91,23 @@ describe("banking fields are reported but not blocking", () => {
 
 describe("personal data is reported but not blocking", () => {
   it.each([
-    '<input type="tel" name="mobile">',
     '<input name="dateOfBirth">',
     '<input name="date of birth">',
     '<input name="dob">',
-    '<input name="phone">',
     '<input name="aadhaar">',
     '<input name="passportNumber">',
   ])("detects %s as personal data", (input) => {
     const form = formWith(input);
     expect(kindsIn(form)).toContain("personal");
+  });
+
+  it.each([
+    '<input type="tel" name="mobile">',
+    '<input name="phone">',
+  ])("detects %s as contact data, not scored personal data", (input) => {
+    const form = formWith(input);
+    expect(kindsIn(form)).toContain("contact");
+    expect(kindsIn(form)).not.toContain("personal");
   });
 
   it("does not interrupt submission for a phone-only form", () => {

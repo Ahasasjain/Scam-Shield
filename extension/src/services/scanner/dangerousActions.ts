@@ -1,3 +1,7 @@
+import {
+  isOffDomainFormAction,
+  isTrustedSensitiveDestination,
+} from "@/utils/trustedServices";
 import type { DetectionRule, ScanContext } from "./ruleEngine";
 
 /**
@@ -62,9 +66,9 @@ export const dangerousActionRules: DetectionRule[] = [
     id: "page-upi-collection",
     name: "UPI payment information requested",
     description:
-      "The page asks for UPI identifiers or payment details. This is a common vector in Indian payment-refund and fake-KYC scams.",
+      "The page asks for UPI identifiers or payment details. Legitimate Indian checkouts collect these too, so this is supporting evidence only; refund/KYC language is what creates the scam correlation.",
     severity: "medium",
-    points: 16,
+    points: 8,
     category: "page",
     evaluate: ({ pageSignals }: ScanContext) => {
       const matched = hasKind(pageSignals, "upi");
@@ -82,7 +86,7 @@ export const dangerousActionRules: DetectionRule[] = [
     description:
       "The page asks for government identifiers, passport numbers, date of birth, or similar high-value personal data.",
     severity: "medium",
-    points: 14,
+    points: 8,
     category: "page",
     evaluate: ({ pageSignals }: ScanContext) => {
       const matched = hasKind(pageSignals, "personal");
@@ -100,7 +104,7 @@ export const dangerousActionRules: DetectionRule[] = [
     description:
       "The page asks for banking identifiers such as an account number, routing number, IBAN, or net-banking PIN. This is weak supporting evidence on its own: legitimate bank logins and retailer billing pages do exactly this. It becomes meaningful only alongside an unrecognised domain, off-domain submission, or pressure language.",
     severity: "medium",
-    points: 10,
+    points: 6,
     category: "page",
     evaluate: ({ pageSignals }: ScanContext) => {
       const matched = hasKind(pageSignals, "banking");
@@ -120,8 +124,21 @@ export const dangerousActionRules: DetectionRule[] = [
     severity: "critical",
     points: 30,
     category: "page",
-    evaluate: ({ pageSignals }: ScanContext) => {
-      const count = pageSignals?.offDomainSensitiveForms ?? 0;
+    evaluate: ({ pageSignals, urlSignals }: ScanContext) => {
+      const forms = pageSignals?.formActions;
+      let count = 0;
+      if (forms && forms.length > 0) {
+        count = forms.filter(
+          (form) =>
+            isOffDomainFormAction(form.actionOrigin, urlSignals.hostname) &&
+            !isTrustedSensitiveDestination(form),
+        ).length;
+      } else {
+        // Older/partial signal payloads only carry the aggregate count. The
+        // current content script supplies formActions; this fallback keeps the
+        // earlier behaviour for callers that do not.
+        count = pageSignals?.offDomainSensitiveForms ?? 0;
+      }
       return {
         matched: count > 0,
         explanation:
@@ -137,7 +154,7 @@ export const dangerousActionRules: DetectionRule[] = [
     description:
       "The page links to an executable, script, or archive file. Malware is commonly delivered as an attachment to a fake invoice, KYC update, or support offer.",
     severity: "medium",
-    points: 14,
+    points: 10,
     category: "page",
     evaluate: ({ pageSignals }: ScanContext) => {
       const count = pageSignals?.suspiciousDownloadCount ?? 0;
@@ -156,17 +173,18 @@ export const dangerousActionRules: DetectionRule[] = [
     description:
       "The page uses fake KYC-verification or refund language — a hallmark of Indian payment-refund and fake-KYC scams.",
     severity: "medium",
-    points: 14,
+    points: 10,
     category: "page",
     evaluate: ({ pageSignals }: ScanContext) => {
-      // Counted into giveawayPatterns by the content script so the signal
-      // reuses the existing deceptive-content evidence group and its cap.
-      const count = pageSignals?.giveawayPatterns ?? 0;
+      // This used to read giveawayPatterns, so every giveaway page was also
+      // counted as fake KYC and one text signal produced two deductions. The
+      // content script now reports the two pattern families separately.
+      const count = pageSignals?.fakeVerificationPatterns ?? 0;
       const matched = count >= 1;
       return {
         matched,
         explanation: matched
-          ? "The page contains prize, refund, or fake-KYC verification language."
+          ? "The page contains fake-KYC, refund, or verification-pressure language."
           : undefined,
       };
     },

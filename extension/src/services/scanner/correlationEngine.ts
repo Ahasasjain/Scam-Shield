@@ -1,5 +1,8 @@
 import type { RiskFactor, RiskVerdict } from "@shared/index";
-import type { DomainIdentity } from "@/utils/domainIdentity";
+import {
+  LOOKALIKE_HIGH_SIMILARITY,
+  type DomainIdentity,
+} from "@/utils/domainIdentity";
 import type { ThreatIntelMatch } from "./threatIntelligenceAnalyzer";
 
 /**
@@ -13,6 +16,20 @@ import type { ThreatIntelMatch } from "./threatIntelligenceAnalyzer";
 export interface CorrelationInput {
   domainIdentity?: DomainIdentity;
   threatMatch?: { available: boolean; matched: boolean };
+  /** Page URL, used only to recognise editorial/help paths for text heuristics. */
+  url?: string;
+}
+
+function isEditorialPath(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const pathname = new URL(rawUrl).pathname.toLowerCase();
+    return /\/(blog|news|article|articles|learn|docs|documentation|help|support|security|wiki|guide|guides|knowledge|resources)(\/|$)/.test(
+      pathname,
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -36,7 +53,6 @@ const SUBSTANTIVE_FACTOR_IDS: ReadonlySet<string> = new Set([
   "page-payment-cross-origin",
   "page-offdomain-sensitive-submit",
   "page-fake-warnings",
-  "page-giveaway-patterns",
   "corr-impersonation-otp",
   "corr-upi-refund-scam",
   "corr-unknown-credentials-pressure",
@@ -47,6 +63,46 @@ const SUBSTANTIVE_FACTOR_IDS: ReadonlySet<string> = new Set([
  * official domain with no substantive evidence can still reach SAFE.
  */
 const OFFICIAL_CLEAN_SCORE = 90;
+
+/**
+ * Signals that are normal on legitimate pages and can never produce a
+ * SUSPICIOUS verdict on their own, even if their arithmetic happens to cross
+ * the threshold (a new domain + a long URL + a checkout + a phone field).
+ *
+ * This is the non-official counterpart of the official-domain fallback below.
+ * Strong evidence — threat intel, impersonation, off-domain submission,
+ * fake security warnings, scam language, raw-IP/HTTP transport — is not in
+ * this set and still escalates normally.
+ */
+const WEAK_FACTOR_IDS: ReadonlySet<string> = new Set([
+  "page-login-form",
+  "page-payment-form",
+  "page-otp-collection",
+  "page-upi-collection",
+  "page-sensitive-personal-data",
+  "page-banking-credentials",
+  "page-urgency-language",
+  "domain-newly-registered",
+]);
+
+const STRONG_URL_FACTOR_IDS: ReadonlySet<string> = new Set([
+  "url-ip-host",
+  "url-explicit-phishing-name",
+  "url-brand-in-subdomain",
+  "url-lookalike-domain",
+  "url-lookalike-domain-strong",
+]);
+
+function isWeakFactorId(id: string): boolean {
+  if (WEAK_FACTOR_IDS.has(id)) return true;
+  // AI findings are advisory evidence; they never decide a verdict.
+  if (id.startsWith("ai-")) return true;
+  // Redirect chains are routine in OAuth, payment, and marketing flows.
+  if (id.startsWith("redirect-")) return true;
+  // Structural URL observations are supporting evidence only.
+  if (id.startsWith("url-")) return !STRONG_URL_FACTOR_IDS.has(id);
+  return false;
+}
 
 export function evaluateCorrelations(
   factors: RiskFactor[],
@@ -67,7 +123,6 @@ export function evaluateCorrelations(
     ids.has("page-payment-form") || ids.has("page-upi-collection");
   const hasUrgency = ids.has("page-urgency-language");
   const hasFakeWarning = ids.has("page-fake-warnings");
-  const hasGiveaway = ids.has("page-giveaway-patterns");
 
   const strongImpersonation =
     ids.has("url-lookalike-domain-strong") ||
@@ -78,6 +133,11 @@ export function evaluateCorrelations(
     relationship !== undefined &&
     relationship !== "official" &&
     relationship !== "trusted-subdomain";
+  // Security blogs and help centres quote warning text ("your computer has a
+  // virus") as part of an article. The text patterns still contribute points,
+  // but they must not combine with a site-wide login form into a phishing
+  // correlation on an editorial path.
+  const editorialPath = isEditorialPath(input.url);
 
   // §13 strong: impersonation + credential collection
   if (strongImpersonation && hasCredentialForm) {
@@ -120,9 +180,12 @@ export function evaluateCorrelations(
 
   // Generic phishing (§21): unrelated domain + credentials + ANY pressure/
   // deception signal. This is what makes non-brand phishing score risky.
-  const deceptionSignals = [hasUrgency, hasFakeWarning, hasGiveaway].filter(
-    Boolean,
-  ).length;
+  // Giveaway language is deliberately excluded here. "You won / claim your
+  // prize" is also ordinary contest copy; on its own it should not combine
+  // with a login form into a phishing verdict. Fake security warnings and
+  // pressure language are the stronger deception signals. A giveaway still
+  // contributes 12 points and combines with impersonation or a fake warning.
+  const deceptionSignals = [hasUrgency, hasFakeWarning].filter(Boolean).length;
   // Long and percent-encoded URLs are routine on course pages, search
   // results, and checkout return flows. Require at least one genuinely
   // structural anomaly (odd TLD, hyphen overload, nested subdomains, punycode)
@@ -147,7 +210,8 @@ export function evaluateCorrelations(
   if (
     isUnrelatedOrWorse &&
     hasCredentialForm &&
-    (deceptionSignals >= 1 || ids.has("page-cross-origin-credentials"))
+    !editorialPath &&
+    (deceptionSignals >= 2 || ids.has("page-cross-origin-credentials"))
   ) {
     bonuses.push({
       id: "corr-unknown-credentials-pressure",
@@ -201,18 +265,20 @@ export function evaluateCorrelations(
     });
   }
 
-  // §3/§14: India-specific payment-scam cluster — UPI/KYC language plus a
-  // payment form on an unknown domain.
+  // §3/§14: India-specific fake-KYC/refund cluster. A UPI field on its own is
+  // an ordinary checkout control (Paytm, PhonePe, every D2C store); requiring
+  // fake verification/refund language is what separates the scam pattern from
+  // a normal UPI payment page.
   const upiScam =
-    (ids.has("page-upi-collection") || ids.has("page-fake-verification")) &&
+    ids.has("page-fake-verification") &&
     hasPaymentForm &&
     isUnrelatedOrWorse;
   if (upiScam) {
     bonuses.push({
       id: "corr-upi-refund-scam",
-      title: "Payment or KYC scam pattern",
+      title: "Fake KYC / refund scam pattern",
       description:
-        "An unrecognized site combines UPI or fake-KYC verification language with a payment form — a common refund-fraud pattern.",
+        "An unrecognized site combines fake-KYC or refund language with a payment form — a common refund-fraud pattern.",
       severity: "high",
       points: 20,
       source: "rule",
@@ -262,6 +328,12 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
     return score <= 49 ? "DANGEROUS" : "HIGH_RISK";
   }
 
+  // Passwords sent over public plain HTTP are exposed in transit. The
+  // transport evidence cap must not suppress this critical finding.
+  if (ids.has("page-password-over-http")) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
   // OTP combined with brand impersonation is a strong phishing pattern, so
   // it still escalates even though OTP alone does not.
   if (ids.has("corr-impersonation-otp")) {
@@ -273,7 +345,20 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
   // must stay supporting evidence. Phishing OTP pages escalate through
   // impersonation, off-domain submission, or pressure correlations instead.
 
-  if (relationship === "lookalike" || relationship === "brand-in-subdomain") {
+  // Only a near-identical lookalike is decisive on its own. A moderate
+  // similarity (a missing/extra letter) is real evidence, but the same edit
+  // distance also occurs between ordinary words ("apply" / "apple"), so it
+  // must earn its verdict through the score and its correlations.
+  //
+  // A brand in a subdomain follows the same rule: `apple.example.com` can be a
+  // perfectly ordinary product/customer subdomain. It contributes 22 points
+  // and combines with credential collection, but no longer hard-escalates by
+  // itself.
+  const strongLookalike =
+    ids.has("url-lookalike-domain-strong") ||
+    (relationship === "lookalike" &&
+      (domainIdentity?.similarity ?? 0) >= LOOKALIKE_HIGH_SIMILARITY);
+  if (strongLookalike) {
     if (score <= 49) return "DANGEROUS";
     return "SUSPICIOUS";
   }
@@ -303,6 +388,15 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
     // Structural noise on an allowlisted domain: real, but never enough on its
     // own. Falls back to LOW_RISK (or UNKNOWN when the page was not analysed)
     // instead of being allowed into the SUSPICIOUS band.
+    return pageAnalyzed ? "LOW_RISK" : "UNKNOWN";
+  }
+
+  // The same discipline applies to ordinary unrecognised sites. A normal
+  // checkout is new, has a long URL, collects a phone number, and displays
+  // "limited time" language; summing those weak signals must not manufacture
+  // a phishing warning. If nothing but weak evidence fired, cap the verdict at
+  // LOW_RISK. Correlations and every strong rule above are unaffected.
+  if (ids.size > 0 && [...ids].every(isWeakFactorId)) {
     return pageAnalyzed ? "LOW_RISK" : "UNKNOWN";
   }
 
