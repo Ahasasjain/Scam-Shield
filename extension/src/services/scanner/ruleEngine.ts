@@ -1,4 +1,4 @@
-import type { DomainSignals, RiskFactor, Severity } from "@shared/index";
+import type { DomainSignals, PageContext, RiskFactor, Severity } from "@shared/index";
 import type { DomainIdentity } from "@/utils/domainIdentity";
 
 /**
@@ -60,6 +60,13 @@ export interface ScanContext {
    * lookup with no age (invariant: unknown !== safe).
    */
   domainSignals?: DomainSignals;
+  /**
+   * Brand id the page names itself as (title / og:site_name) while collecting
+   * credentials on a domain that brand does not own. From findUnbackedBrandClaim().
+   */
+  pageClaimedBrand?: string;
+  /** Redacted page content for the AI analyst only; rules do not read it. */
+  pageContext?: PageContext;
 }
 
 export interface RuleResult {

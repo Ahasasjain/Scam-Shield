@@ -1,8 +1,6 @@
 import type { RiskFactor, RiskVerdict } from "@shared/index";
-import {
-  LOOKALIKE_HIGH_SIMILARITY,
-  type DomainIdentity,
-} from "@/utils/domainIdentity";
+import type { DomainIdentity } from "@/utils/domainIdentity";
+import { isEditorialPath } from "@/utils/url";
 import type { ThreatIntelMatch } from "./threatIntelligenceAnalyzer";
 
 /**
@@ -18,18 +16,6 @@ export interface CorrelationInput {
   threatMatch?: { available: boolean; matched: boolean };
   /** Page URL, used only to recognise editorial/help paths for text heuristics. */
   url?: string;
-}
-
-function isEditorialPath(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false;
-  try {
-    const pathname = new URL(rawUrl).pathname.toLowerCase();
-    return /\/(blog|news|article|articles|learn|docs|documentation|help|support|security|wiki|guide|guides|knowledge|resources)(\/|$)/.test(
-      pathname,
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -91,6 +77,10 @@ const STRONG_URL_FACTOR_IDS: ReadonlySet<string> = new Set([
   "url-brand-in-subdomain",
   "url-lookalike-domain",
   "url-lookalike-domain-strong",
+  "url-brand-keyword-domain",
+  "url-brand-in-userinfo",
+  "url-brand-in-sensitive-path",
+  "url-brand-on-unlisted-tld",
 ]);
 
 function isWeakFactorId(id: string): boolean {
@@ -127,7 +117,12 @@ export function evaluateCorrelations(
   const strongImpersonation =
     ids.has("url-lookalike-domain-strong") ||
     ids.has("url-brand-in-subdomain") ||
-    ids.has("url-lookalike-domain");
+    ids.has("url-lookalike-domain") ||
+    ids.has("url-brand-keyword-domain") ||
+    ids.has("url-brand-on-unlisted-tld") ||
+    ids.has("url-brand-in-userinfo") ||
+    ids.has("url-brand-in-sensitive-path") ||
+    ids.has("page-brand-claim-mismatch");
   const relationship = input.domainIdentity?.relationship;
   const isUnrelatedOrWorse =
     relationship !== undefined &&
@@ -178,14 +173,27 @@ export function evaluateCorrelations(
     });
   }
 
-  // Generic phishing (§21): unrelated domain + credentials + ANY pressure/
-  // deception signal. This is what makes non-brand phishing score risky.
+  // Generic phishing (§21): unrelated domain + credentials + a deceptive
+  // signal. This is what makes non-brand phishing score risky.
+  //
   // Giveaway language is deliberately excluded here. "You won / claim your
   // prize" is also ordinary contest copy; on its own it should not combine
-  // with a login form into a phishing verdict. Fake security warnings and
-  // pressure language are the stronger deception signals. A giveaway still
-  // contributes 12 points and combines with impersonation or a fake warning.
-  const deceptionSignals = [hasUrgency, hasFakeWarning].filter(Boolean).length;
+  // with a login form into a phishing verdict (it still contributes 12
+  // points). Urgency copy is similarly common in legitimate marketing, so it
+  // only counts when the URL itself corroborates the suspicion: an odd TLD,
+  // hyphen-stuffed or deeply nested host, homograph encoding, a raw IP, or a
+  // newly registered domain. A fake security warning needs no corroboration —
+  // a real shop does not tell visitors their computer is infected.
+  const hasUrlCorroboration =
+    ids.has("url-suspicious-tld") ||
+    ids.has("url-hyphen-overload") ||
+    ids.has("url-nested-subdomains") ||
+    ids.has("url-punycode") ||
+    ids.has("url-ip-host") ||
+    ids.has("domain-newly-registered");
+  const hasDeceptivePressure =
+    hasFakeWarning || (hasUrgency && hasUrlCorroboration);
+
   // Long and percent-encoded URLs are routine on course pages, search
   // results, and checkout return flows. Require at least one genuinely
   // structural anomaly (odd TLD, hyphen overload, nested subdomains, punycode)
@@ -211,7 +219,9 @@ export function evaluateCorrelations(
     isUnrelatedOrWorse &&
     hasCredentialForm &&
     !editorialPath &&
-    (deceptionSignals >= 2 || ids.has("page-cross-origin-credentials"))
+    (hasDeceptivePressure ||
+      ids.has("page-cross-origin-credentials") ||
+      ids.has("page-offdomain-sensitive-submit"))
   ) {
     bonuses.push({
       id: "corr-unknown-credentials-pressure",
@@ -300,9 +310,35 @@ export interface VerdictInput {
   pageAnalyzed: boolean;
   /** All rule + correlation + AI factor ids — used for evidence-based verdicts. */
   factorIds?: string[];
+  /** Page URL, used to avoid treating security articles as scareware. */
+  url?: string;
+  /** AI opinion, if the analyst ran. Can only raise caution, never lower it. */
+  ai?: { riskLevel: string; confidence: number };
 }
 
+/** AI confidence (0-100) required before its opinion alone raises the verdict. */
+export const AI_ESCALATION_MIN_CONFIDENCE = 80;
+
+const LOW_VERDICTS: ReadonlySet<RiskVerdict> = new Set(["SAFE", "LOW_RISK", "UNKNOWN"]);
+
+/**
+ * Final verdict. Deterministic evidence decides; a confident high/critical AI
+ * opinion may lift a low verdict to SUSPICIOUS (never higher, never on a
+ * verified brand domain, and never downward).
+ */
 export function deriveVerdict(input: VerdictInput): RiskVerdict {
+  const verdict = deriveEvidenceVerdict(input);
+  const ai = input.ai;
+  if (!ai || !LOW_VERDICTS.has(verdict)) return verdict;
+  const relationship = input.domainIdentity?.relationship;
+  if (relationship === "official" || relationship === "trusted-subdomain") return verdict;
+  const aiAlarmed =
+    (ai.riskLevel === "high" || ai.riskLevel === "critical") &&
+    ai.confidence >= AI_ESCALATION_MIN_CONFIDENCE;
+  return aiAlarmed ? "SUSPICIOUS" : verdict;
+}
+
+function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
   const { score, threatMatch, domainIdentity, pageAnalyzed, factorIds } = input;
 
   // §6: confirmed threat intel overrides everything.
@@ -334,6 +370,36 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
     return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
   }
 
+  // A public raw IP serving a login/payment/OTP form has no legitimate
+  // consumer use case. The arithmetic alone (18 + 5 points) only reaches the
+  // low band, so this pattern needs an evidence-based escalation.
+  const collectsSensitiveData =
+    ids.has("page-login-form") ||
+    ids.has("page-payment-form") ||
+    ids.has("page-otp-collection") ||
+    ids.has("page-upi-collection") ||
+    ids.has("page-banking-credentials");
+  if (ids.has("url-ip-host") && collectsSensitiveData) {
+    return score <= 49 ? "DANGEROUS" : "HIGH_RISK";
+  }
+
+  // A high-abuse TLD combined with a credential/payment/OTP form is the
+  // cheapest phishing setup there is. The TLD is weak on its own, and a login
+  // form is normal on its own — the combination is not. Official domains are
+  // exempt: spotify.link and similar legitimate short domains use suffixes
+  // that also appear on abuse lists.
+  if (!official && ids.has("url-suspicious-tld") && collectsSensitiveData) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
+  // Fake browser/antivirus warnings are scareware on their own: a real shop
+  // does not claim the visitor's computer is infected. Security articles and
+  // help pages quote this language legitimately, so editorial paths are
+  // exempt. (The page rules still report the text as evidence either way.)
+  if (ids.has("page-fake-warnings") && !isEditorialPath(input.url)) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
   // OTP combined with brand impersonation is a strong phishing pattern, so
   // it still escalates even though OTP alone does not.
   if (ids.has("corr-impersonation-otp")) {
@@ -345,22 +411,64 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
   // must stay supporting evidence. Phishing OTP pages escalate through
   // impersonation, off-domain submission, or pressure correlations instead.
 
-  // Only a near-identical lookalike is decisive on its own. A moderate
-  // similarity (a missing/extra letter) is real evidence, but the same edit
-  // distance also occurs between ordinary words ("apply" / "apple"), so it
-  // must earn its verdict through the score and its correlations.
+  // Domain impersonation is decisive enough to warn on its own. The
+  // classifier's moderate threshold is deliberately above the one-character
+  // substitution band, so ordinary words such as apply.com / stack.com /
+  // stream.com no longer classify as lookalikes. Anything that still does
+  // (paypal-login.com, paypa1.com, brand.example.com) is a phishing indicator
+  // even when page signals are unavailable.
   //
-  // A brand in a subdomain follows the same rule: `apple.example.com` can be a
-  // perfectly ordinary product/customer subdomain. It contributes 22 points
-  // and combines with credential collection, but no longer hard-escalates by
-  // itself.
-  const strongLookalike =
+  // A brand in an unrelated subdomain follows the same rule: it is the classic
+  // `google.login.attacker.example` construction.
+  if (
+    relationship === "lookalike" ||
+    relationship === "brand-in-subdomain" ||
     ids.has("url-lookalike-domain-strong") ||
-    (relationship === "lookalike" &&
-      (domainIdentity?.similarity ?? 0) >= LOOKALIKE_HIGH_SIMILARITY);
-  if (strongLookalike) {
+    ids.has("url-brand-in-subdomain")
+  ) {
     if (score <= 49) return "DANGEROUS";
     return "SUSPICIOUS";
+  }
+
+  // A brand name before an @ is a URL-construction deception; the actual
+  // host is after it. This is high-confidence even without page analysis.
+  if (ids.has("url-brand-in-userinfo")) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
+  // `/paypal/login` on an unrelated domain. The weak brand-in-path rule is
+  // deliberately not enough on its own, but adding a credential-path term is.
+  if (ids.has("url-brand-in-sensitive-path")) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
+  // Concatenated brand + phishing term (paypalverify.com). This construction
+  // is itself the phishing signal: a legitimate business does not concatenate
+  // a brand with a credential/account term on an unrelated registrable domain.
+  // Escalate even before page analysis so a URL-only scan can identify it.
+  if (relationship === "brand-keyword") {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
+  // An exact brand label on an unlisted TLD is ambiguous: regional brand
+  // domains and unrelated companies both exist (proton.com is a car company,
+  // apple.co may be a fruit business). A plain login form is not enough to
+  // resolve that ambiguity — it would false-positive every generic-word brand
+  // login portal. Escalate only when the TLD is itself high-abuse; cross-origin
+  // credentials and fake warnings already escalate earlier through their own
+  // deterministic rules.
+  if (
+    ids.has("url-brand-on-unlisted-tld") &&
+    ids.has("url-suspicious-tld")
+  ) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
+  }
+
+  // A credential page titled as a brand on a domain that brand does not own.
+  // The rule itself only fires on unrelated, non-editorial domains that do not
+  // also name themselves, so it is specific enough to warn on.
+  if (ids.has("page-brand-claim-mismatch")) {
+    return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
   }
 
   if (ids.has("url-explicit-phishing-name")) return "SUSPICIOUS";

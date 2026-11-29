@@ -51,7 +51,11 @@ function groupOf(factorId: string): EvidenceGroupKey {
   if (
     factorId === "url-brand-in-subdomain" ||
     factorId === "url-lookalike-domain" ||
-    factorId === "url-lookalike-domain-strong"
+    factorId === "url-lookalike-domain-strong" ||
+    factorId === "url-brand-keyword-domain" ||
+    factorId === "url-brand-on-unlisted-tld" ||
+    factorId === "url-brand-in-userinfo" ||
+    factorId === "url-brand-in-sensitive-path"
   ) {
     return "brandImpersonation";
   }

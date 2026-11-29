@@ -61,6 +61,7 @@ interface CachedThreatResult {
   status: "MATCH" | "NO_KNOWN_THREAT";
   safeBrowsingStatus: SafeBrowsingStatus;
   threatType?: string;
+  confidence?: "confirmed" | "high" | "medium";
   provider: string;
   checkedAt: number;
   expiresAt: number;
@@ -70,8 +71,9 @@ interface CachedThreatResult {
  * Bump when the cached shape or the meaning of a cached status changes, so
  * entries written by an older build cannot be misread as current evidence.
  * v2: added `safeBrowsingStatus` and stopped caching provider outages.
+ * v3: stores match confidence (v2 restored every match as "confirmed").
  */
-const CACHE_KEY = "threatCache:v2";
+const CACHE_KEY = "threatCache:v3";
 const CACHE_LIMIT = 500;
 
 /** Confirmed malicious lives long; negatives are short; failures never cached. */
@@ -297,7 +299,7 @@ export async function lookupThreatIntelligence(
         status: cached.status ?? (cached.matched ? "MATCH" : "NO_KNOWN_THREAT"),
         safeBrowsingStatus: cached.safeBrowsingStatus ?? "UNKNOWN",
         ...(cached.threatType ? { threatType: cached.threatType } : {}),
-        confidence: cached.matched ? "confirmed" : undefined,
+        confidence: cached.matched ? (cached.confidence ?? "medium") : undefined,
         source: cached.provider,
         checkedAt: cached.checkedAt,
         expiresAt: cached.expiresAt,
@@ -330,6 +332,7 @@ export async function lookupThreatIntelligence(
     status: match.status === "MATCH" ? "MATCH" : "NO_KNOWN_THREAT",
     safeBrowsingStatus: match.safeBrowsingStatus,
     ...(match.threatType ? { threatType: match.threatType } : {}),
+    ...(match.matched && match.confidence ? { confidence: match.confidence } : {}),
     provider: match.source ?? provider.name,
     checkedAt: now,
     expiresAt: now + (match.matched ? TTL_MALICIOUS_MS : TTL_NEGATIVE_MS),

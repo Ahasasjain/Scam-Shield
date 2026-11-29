@@ -58,9 +58,10 @@ HOW IT WORKS
   forms, redirects, and domain age — always on, fully offline-capable.
 • Threat intelligence: Google Safe Browsing, the OpenPhish phishing feed,
   and a curated lookalike-domain list.
-• AI second opinion: when local evidence matches its AI-trigger rules, a
-  Groq AI analyst reviews sanitized security signals only. AI can never
-  overrule a confirmed threat match.
+• AI review: when you click Scan, a Groq AI analyst describes the site in
+  plain language and looks for scam tactics, using sanitized signals and a
+  short redacted page excerpt. AI can raise caution but never overrule a
+  confirmed threat match or a rule finding.
 • Every finding explains WHY it affected the verdict — no black boxes.
 
 AUTOMATIC PROTECTION
@@ -72,8 +73,9 @@ PRIVACY-FIRST — BY ARCHITECTURE, NOT PROMISE
 • Passwords, OTPs, card numbers, cookies, and form contents are structurally
   unrepresentable in what ScamShield collects — never stored, never sent.
 • The page URL and domain are sent to the ScamShield backend for threat
-  lookup. When local evidence warrants AI, sanitized metadata is sent to
-  Groq. No analytics. No tracking. No ads.
+  lookup. For AI review, sanitized metadata plus the page title, description
+  and a short excerpt (emails and long numbers redacted; never sent for
+  bank/email brand domains) go to Groq. No analytics. No tracking. No ads.
 
 FREE & OPEN SOURCE
 • Every line of code is public and auditable. No accounts, no paywalls.
@@ -103,16 +105,18 @@ SUPPORT
 
 - **Data collected for the single purpose (scam detection):** the visited
   page's URL/hostname, structural page signals (form types present, wording
-  counts — never field contents), redirect metadata, and domain-age data.
+  counts — never field contents), the page title/description/heading and a
+  short redacted visible-text excerpt for AI review, redirect metadata, and
+  domain-age data. In the CWS form, also tick **Website content**.
 - **Never collected, never transmitted:** passwords, OTPs/PINs, card numbers,
   CVVs, UPI identifiers, cookies/session tokens, form field contents of any
   kind, full page text.
 - **Where it goes:** scan history and settings stay in the browser profile
   only (50-entry cap, user-clearable). The page URL and domain are sent to the
-  first-party ScamShield backend for threat lookup. When local evidence
-  warrants AI, sanitized metadata is sent to Groq.
+  first-party ScamShield backend for threat lookup. For AI review, sanitized
+  metadata and the redacted page excerpt are sent to Groq.
 - **Subprocessors:** Google Safe Browsing (page URL for threat lookup), Groq
-  (sanitized metadata for AI), RDAP.org (domain for registration age), and
+  (sanitized metadata and redacted page excerpt for AI), RDAP.org (domain for registration age), and
   Render (backend hosting).
 - **Retention:** no persistent scan database; short-lived in-memory threat
   caches only. Local history is capped and deletable at any time.

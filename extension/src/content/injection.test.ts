@@ -251,6 +251,26 @@ describe("content script injection safety (spec §31)", () => {
     expect(response.signals.hasLoginForm).toBe(true);
   });
 
+  it("returns a page profile with emails redacted", () => {
+    const harness = createHarness();
+    inject(harness, 1);
+    document.head.innerHTML =
+      '<meta name="description" content="Fresh bread daily"><meta property="og:site_name" content="Small Bakery">';
+    document.title = "Inbox - jane.doe@example.com";
+    document.body.innerHTML = "<h1>Welcome</h1><p>Loaves from $4 and rolls $2</p>";
+
+    const response = deliver(harness, { type: "COLLECT_PAGE_SIGNALS" }) as {
+      ok: boolean;
+      profile: { title: string; description: string; siteName: string; heading: string };
+    };
+
+    expect(response.ok).toBe(true);
+    expect(response.profile.title).toBe("Inbox - [email]");
+    expect(response.profile.description).toBe("Fresh bread daily");
+    expect(response.profile.siteName).toBe("Small Bakery");
+    expect(response.profile.heading).toBe("Welcome");
+  });
+
   it("does not stack duplicate message listeners on re-injection", () => {
     const harness = createHarness();
     inject(harness, 5);

@@ -23,6 +23,10 @@ const ANALYSED: Array<{ title: string; body: string }> = [
     body: "Counts of urgency, prize, and fake-warning phrases. Only the count is kept, not the surrounding page text.",
   },
   {
+    title: "Page title and description",
+    body: "The page's title, meta description, site name, main heading and a short excerpt of its visible text are used to describe the page and to spot pages pretending to be a brand. Email addresses and long numbers (phone, card, account) are redacted first. Typed form values are never part of it.",
+  },
+  {
     title: "Domain registration",
     body: "Approximate domain age from the public RDAP registry, and who the registrar is.",
   },
@@ -40,7 +44,7 @@ const NEVER_COLLECTED: string[] = [
   "UPI identifiers and payment values",
   "Cookies or session tokens",
   "Form field contents of any kind",
-  "Full page text",
+  "Full page text (only a short, redacted excerpt is used for AI review)",
   "Files from your device",
   "Your browsing history beyond the last 50 scans on this device",
 ];
@@ -90,13 +94,15 @@ export function PrivacyExplainer() {
             </h3>
             <p>
               The page URL and domain are sent to the ScamShield analysis
-              service for threat lookup whenever a fresh scan runs. When local
-              evidence matches the AI-trigger rules, sanitised security
-              metadata is sent to the same service and forwarded to the AI
-              provider. Query strings, URL fragments, and sensitive path
-              segments such as password-reset tokens or email addresses are
-              redacted before AI analysis; the threat lookup uses the URL
-              itself.
+              service for threat lookup whenever a fresh scan runs. When you
+              click Scan, or when local evidence matches the AI-trigger rules,
+              sanitised security metadata plus the page title, description,
+              heading and a short redacted text excerpt are sent to the same
+              service and forwarded to the AI provider. The text excerpt is
+              never sent for verified brand domains (such as your bank or
+              email provider). Query strings, URL fragments, and sensitive path
+              segments are redacted before AI analysis; the threat lookup uses
+              the URL itself.
             </p>
           </section>
 
@@ -105,11 +111,12 @@ export function PrivacyExplainer() {
               When AI is used
             </h3>
             <p>
-              AI is a second opinion, not the detector. It is only consulted
-              when local evidence matches the AI-trigger rules, and it can
-              never downgrade a confirmed threat-intelligence match or a
-              deterministic finding. Ordinary pages without those signals do
-              not trigger an AI call.
+              AI is a second opinion, not the detector. It runs when you
+              click Scan on a site that is not a verified brand domain, and
+              during automatic scans only when local evidence matches the
+              AI-trigger rules. It describes the site and can add warnings,
+              but it can never downgrade a confirmed threat-intelligence match
+              or a deterministic finding.
             </p>
           </section>
 

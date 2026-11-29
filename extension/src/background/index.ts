@@ -1,4 +1,5 @@
 import {
+  type AiAnalysisResult,
   type DetectionCoverage,
   type DetectionCoverageV2,
   type Evidence,
@@ -39,6 +40,13 @@ import { isChromeInternalUrl, parseUrl } from "@/utils/url";
 import { validateScanUrl } from "@/utils/validation";
 import { addHistoryEntry, getAiBaseUrl, getSettings } from "@/utils/storage";
 import { classifyDomain } from "@/utils/domainIdentity";
+import {
+  buildPageContext,
+  describePage,
+  findUnbackedBrandClaim,
+  type PageOverview,
+  type PageProfile,
+} from "@/utils/pageProfile";
 
 const log = createLogger("background");
 
@@ -76,6 +84,9 @@ interface ScanResultPayload {
   aiAvailable: boolean;
   limitations: string[];
   breakdown: { category: string; label: string; points: number }[];
+  /** Plain-language description of the page (local only, never in history). */
+  page?: PageOverview;
+  redirectPermissionGranted?: boolean;
   /** Served from the background scan cache instead of a fresh analysis. */
   cached?: boolean;
   /** How old the cached verdict was when served (ms). */
@@ -94,7 +105,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
 
   switch (msg.type) {
     case "SCAN_WEBSITE":
-      void handleScanWebsite(msg.payload)
+      void handleScanWebsite(msg.payload, undefined, "user")
         .then((response) => sendResponse(response))
         .catch((error) => {
           log.error("Scan crashed", error);
@@ -161,6 +172,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
 async function handleScanWebsite(
   payload: ScanRequest,
   expectedUrl?: string,
+  origin: "user" | "auto" = "auto",
 ): Promise<ExtensionResponse<ScanResultPayload>> {
   const startedAt = Date.now();
 
@@ -214,10 +226,12 @@ async function handleScanWebsite(
     };
   }
 
-  const [pageSignals, redirect] = await Promise.all([
+  const [collected, redirect] = await Promise.all([
     collectPageSignals(payload.tabId),
     collectRedirectSignals(payload.tabId),
   ]);
+  const pageSignals = collected?.signals ?? null;
+  const pageProfile = collected?.profile ?? null;
   const redirectSignals = redirect.signals;
 
   // Scan cache (spec §17, §19): the same URL with unchanged page/redirect
@@ -225,10 +239,32 @@ async function handleScanWebsite(
   // threat-intel lookups, AI call, and history write. Page-signal collection
   // above is cheap and local, so it doubles as the freshness check — if the
   // page content changed, the hash differs and a full scan runs.
-  const pageHash = hashSignals({ page: pageSignals, redirects: redirectSignals });
+  const pageHash = hashSignals({
+    page: pageSignals,
+    redirects: redirectSignals,
+    profile: pageProfile,
+  });
+  const domainIdentity = classifyDomain(
+    parsed.hostname,
+    new URL(validated.url).pathname,
+  );
+  const verifiedBrandDomain =
+    domainIdentity.relationship === "official" ||
+    domainIdentity.relationship === "trusted-subdomain";
+  const aiBaseUrl = await getAiBaseUrl();
+  // A user who clicks Scan gets the AI review; auto-scans only call it when
+  // local evidence warrants it, so ordinary browsing stays within rate limits.
+  const userWantsAi = origin === "user" && Boolean(aiBaseUrl) && !verifiedBrandDomain;
+
   if (!payload.force) {
     const hit = scanCache.get(validated.url);
-    if (hit && Date.now() < hit.expiresAt && hit.pageHash === pageHash) {
+    const cacheSkippedAi = userWantsAi && hit?.payload.ai.status === "disabled";
+    if (
+      hit &&
+      Date.now() < hit.expiresAt &&
+      hit.pageHash === pageHash &&
+      !cacheSkippedAi
+    ) {
       const cacheAgeMs = Date.now() - hit.at;
       lastScanByTab.set(payload.tabId, {
         url: validated.url,
@@ -248,7 +284,6 @@ async function handleScanWebsite(
   // 3. Threat intelligence (spec §4–§7) — runs before rules; a confirmed
   // match overrides everything. Composite provider: backend (if configured)
   // first, then the bundled local feed — so threat intel ALWAYS runs.
-  const aiBaseUrl = await getAiBaseUrl();
   const providers = aiBaseUrl
     ? [new BackendThreatProvider({ baseUrl: aiBaseUrl }), new LocalFeedProvider()]
     : [new LocalFeedProvider()];
@@ -273,10 +308,18 @@ async function handleScanWebsite(
     : [];
 
   // 4. Run deterministic rule engine.
-  const domainIdentity = classifyDomain(
-    parsed.hostname,
-    new URL(validated.url).pathname,
-  );
+  const pageClaimedBrand = findUnbackedBrandClaim({
+    url: validated.url,
+    profile: pageProfile,
+    signals: pageSignals,
+    domainIdentity,
+  });
+  const pageContext = buildPageContext({
+    url: validated.url,
+    profile: pageProfile,
+    signals: pageSignals,
+    domainIdentity,
+  });
   const context: ScanContext = {
     url: validated.url,
     urlSignals: parsed,
@@ -284,6 +327,8 @@ async function handleScanWebsite(
     pageSignals: pageSignals ?? undefined,
     redirectSignals: redirectSignals ?? undefined,
     domainSignals,
+    ...(pageContext ? { pageContext } : {}),
+    ...(pageClaimedBrand ? { pageClaimedBrand } : {}),
   };
   const { factors: ruleFactors } = runRuleEngine(context);
 
@@ -291,25 +336,38 @@ async function handleScanWebsite(
   // overrides a confirmed threat-intel match.
   let aiFactors: RiskFactor[] = [];
   let aiStatus: ScanResultPayload["ai"] = { status: "disabled" };
+  let aiResult: AiAnalysisResult | null = null;
 
+  // Correlations are recomputed after AI; this pass lets AI_TRIGGER_IDS see corr-* ids.
+  const preAiCorrelations = evaluateCorrelations([...threatFactors, ...ruleFactors], {
+    domainIdentity,
+    threatMatch: threat.match,
+    url: validated.url,
+  });
   const aiDecision = decideAiNeed(
-    ruleFactors,
+    [...ruleFactors, ...preAiCorrelations],
     threat.match,
-    __SCAMSHIELD_AI_ALWAYS_RUN__,
+    __SCAMSHIELD_AI_ALWAYS_RUN__ || userWantsAi,
   );
 
   if (aiBaseUrl && aiDecision.needed) {
     const analyzer = new HttpAIAnalyzer({ baseUrl: aiBaseUrl });
     const aiOutcome = await analyzer.analyze(context);
     if (aiOutcome.status === "ok") {
-      aiFactors = aiOutcome.result.indicators.map((indicator) => ({
-        id: `ai-${indicator.id}`,
-        title: indicator.title,
-        description: indicator.description,
-        severity: indicator.severity,
-        points: indicator.points,
-        source: "ai",
-      }));
+      aiResult = aiOutcome.result;
+      // A "safe" AI opinion contributes no deductions; stray low-value
+      // indicators on a page the model itself calls legitimate are noise.
+      aiFactors =
+        aiOutcome.result.riskLevel === "safe"
+          ? []
+          : aiOutcome.result.indicators.map((indicator) => ({
+              id: `ai-${indicator.id}`,
+              title: indicator.title,
+              description: indicator.description,
+              severity: indicator.severity,
+              points: indicator.points,
+              source: "ai",
+            }));
       aiStatus = { status: "enabled", result: aiOutcome.result };
     } else {
       aiStatus = { status: "unavailable", reason: aiOutcome.reason };
@@ -342,6 +400,10 @@ async function handleScanWebsite(
     domainIdentity,
     pageAnalyzed: pageSignals !== null,
     factorIds: allFactors.map((f) => f.id),
+    url: validated.url,
+    ...(aiResult
+      ? { ai: { riskLevel: aiResult.riskLevel, confidence: aiResult.confidence } }
+      : {}),
   });
 
   // Navigation may happen while remote threat or AI providers are running.
@@ -460,6 +522,21 @@ async function handleScanWebsite(
     scannedUrl: validated.url,
     durationMs,
     breakdown,
+    page: {
+      ...describePage({
+        url: validated.url,
+        profile: pageProfile,
+        signals: pageSignals,
+        domainIdentity,
+        ...(pageClaimedBrand ? { claimedBrand: pageClaimedBrand } : {}),
+        ...(domainSignals.available && typeof domainSignals.domainAgeDays === "number"
+          ? { domainAgeDays: domainSignals.domainAgeDays }
+          : {}),
+      }),
+      ...(aiResult?.siteSummary ? { aiSummary: aiResult.siteSummary } : {}),
+      ...(aiResult?.siteCategory ? { aiCategory: aiResult.siteCategory } : {}),
+    },
+    redirectPermissionGranted: redirect.permissionGranted,
   };
 
   // §17: make this verdict available to the UI so opening the warning panel
@@ -612,7 +689,9 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
   }
 }
 
-async function collectPageSignals(tabId: number): Promise<PageSignals | null> {
+async function collectPageSignals(
+  tabId: number,
+): Promise<{ signals: PageSignals; profile: PageProfile | null } | null> {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -626,7 +705,11 @@ async function collectPageSignals(tabId: number): Promise<PageSignals | null> {
       response !== null &&
       (response as { ok?: boolean }).ok === true
     ) {
-      return (response as { signals: PageSignals }).signals;
+      const { signals, profile } = response as {
+        signals: PageSignals;
+        profile?: PageProfile | null;
+      };
+      return { signals, profile: profile ?? null };
     }
     return null;
   } catch (error) {

@@ -1,6 +1,6 @@
 # ScamShield Privacy Policy
 
-**Last updated:** 2026-10-28
+**Last updated:** 2026-11-29
 
 ScamShield is a Chrome extension that looks for scam and phishing indicators on websites. This policy explains what data ScamShield processes, where that data is sent, how long it is kept, and what ScamShield never collects. It applies to the ScamShield extension and the ScamShield backend API.
 
@@ -9,7 +9,7 @@ ScamShield is a Chrome extension that looks for scam and phishing indicators on 
 - ScamShield never reads or transmits passwords, one-time passwords, card numbers, CVVs, UPI or bank credentials, cookies, session tokens, or other form-field values.
 - On a fresh scan, ScamShield sends the page URL and domain to its backend for threat lookup. The backend may send the URL to Google Safe Browsing.
 - ScamShield contacts `rdap.org` to look up domain registration age.
-- When local evidence warrants AI analysis, ScamShield sends security metadata to its backend, which sanitizes it before forwarding it to Groq.
+- When you click Scan (or when local evidence warrants it during automatic scans), ScamShield sends security metadata and a short, redacted description of the page (title, meta description, heading, and up to 1,500 characters of visible text) to its backend, which sanitizes it again before forwarding it to Groq. The text excerpt is never sent for verified brand domains.
 - Scan history is stored locally in your browser (up to 50 entries) and can be cleared at any time.
 - ScamShield does not sell your data, use it for advertising, or use it for creditworthiness or lending decisions.
 
@@ -22,7 +22,7 @@ When a scan runs — manually, or automatically if automatic scanning is enabled
 - **Redirects:** the redirect-chain length, number of cross-origin hops, and final URL, when you grant the optional `webNavigation` permission.
 - **Domain registration:** approximate domain age and registrar from the public RDAP registry, when available.
 
-The content script reads visible page text locally to count heuristic phrases. It does not send the text itself. ScamShield does not read or transmit the values you type into fields, and it does not use keylogging, screen recording, or clipboard access.
+The content script reads visible page text locally to count heuristic phrases and to describe the page. For AI review it may send the page title, meta description, site name, main heading, and an excerpt of up to 1,500 characters of visible text, with email addresses and long numbers (phone, card, account, ID) replaced by placeholders. Typed form values are not part of visible text and are never read. The excerpt is not sent for verified brand domains such as banks and email providers, where signed-in content lives. ScamShield does not use keylogging, screen recording, or clipboard access.
 
 ## What ScamShield never collects
 
@@ -32,7 +32,7 @@ ScamShield does not collect or transmit:
 - credit or debit card numbers, CVVs/CVCs, UPI identifiers, bank credentials, or other payment values;
 - cookies, session tokens, or authentication headers;
 - the contents of form fields;
-- full page text or full webpage contents;
+- full page text or full webpage contents (only the bounded, redacted excerpt described above);
 - files from your device;
 - keystrokes, mouse movements, or clipboard contents;
 - precise location, health information, or personal communications;
@@ -44,9 +44,9 @@ URLs can contain sensitive information depending on the website. ScamShield proc
 
 | Recipient | Data | Purpose |
 |---|---|---|
-| **ScamShield backend** (hosted on Render) | Page URL, hostname, registrable domain, URL structure, page signals, redirect metadata, and domain-age data | Run threat lookup and, when warranted, AI analysis |
+| **ScamShield backend** (hosted on Render) | Page URL, hostname, registrable domain, URL structure, page signals, redirect metadata, domain-age data, and (for AI review) the redacted page description and text excerpt | Run threat lookup and AI analysis |
 | **Google Safe Browsing** | Page URL | Check the URL against Google's threat lists |
-| **Groq** | Sanitized URL, URL structure, aggregate page signals, redirect metadata, and domain metadata | Generate AI analysis when local evidence warrants it |
+| **Groq** | Sanitized URL, URL structure, aggregate page signals, redirect metadata, domain metadata, and the redacted page description and text excerpt | Describe the site and look for scam indicators |
 | **RDAP.org** | Registrable domain | Look up domain registration age and registrar |
 
 The backend downloads public threat feeds (including OpenPhish) but does not send your URL to those feeds. ScamShield contains no analytics, advertising, or third-party tracking SDKs.
@@ -55,15 +55,16 @@ The backend uses Google Safe Browsing when it is configured. If no threat provid
 
 ### AI analysis
 
-AI analysis is an additional signal, not the detector. ScamShield requests it automatically when local evidence matches its AI-trigger rules — for example, a lookalike domain, a cross-origin password form, or an off-domain credential submission. CVV fields do not trigger an AI call on their own. An OTP field does so only on a page that is not brand-owned, because a bank or 3-D Secure checkout is a normal place to see one. There is no separate AI toggle in the current build.
+AI analysis is an additional signal, not the detector. It runs when you click Scan on a site that is not a verified brand domain. During automatic scans it runs only when local evidence matches its AI-trigger rules — for example, a lookalike domain, a cross-origin password form, or an off-domain credential submission. There is no separate AI toggle in the current build.
 
 The extension sends the scan context to the ScamShield backend. Before forwarding anything to Groq, the backend:
 
 - removes URL query strings and fragments;
 - redacts sensitive path segments such as reset tokens, email addresses, and long opaque identifiers;
-- sends only the structural signals described above.
+- redacts email addresses and long numbers in the page description and text excerpt again;
+- sends only the signals and page description described above.
 
-AI output is advisory. It cannot downgrade a confirmed threat-intelligence match or override the deterministic rules.
+AI output is advisory. It cannot downgrade a confirmed threat-intelligence match or override the deterministic rules. A confident high-risk AI opinion can raise a low verdict to "Suspicious", never higher.
 
 ## What is stored, and for how long
 

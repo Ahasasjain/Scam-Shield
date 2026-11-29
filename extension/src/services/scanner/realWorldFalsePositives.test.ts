@@ -132,6 +132,7 @@ function verdictFor(url: string, pageSignals?: PageSignals, threatAvailable = tr
     domainIdentity: context.domainIdentity,
     pageAnalyzed: pageSignals !== undefined,
     factorIds: allFactors.map((f) => f.id),
+    url,
   });
   return { verdict, score, factors: allFactors, identity: context.domainIdentity };
 }

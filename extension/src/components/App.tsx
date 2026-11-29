@@ -18,6 +18,8 @@ import { WhyThisScore } from "@/components/WhyThisScore";
 import { ErrorState, EmptyState } from "@/components/ErrorState";
 import { VerdictCard } from "@/components/VerdictCard";
 import { PrivacyExplainer } from "@/components/PrivacyExplainer";
+import { PageOverview } from "@/components/PageOverview";
+import type { PageOverview as PageOverviewData } from "@/utils/pageProfile";
 import type {
   DetectionCoverage,
   ExtensionSettings,
@@ -43,6 +45,8 @@ interface ScanResult {
   aiAvailable?: boolean;
   limitations: string[];
   breakdown: { category: string; label: string; points: number }[];
+  page?: PageOverviewData;
+  redirectPermissionGranted?: boolean;
   cached?: boolean;
   cacheAgeMs?: number;
 }
@@ -73,9 +77,11 @@ function formatCacheAge(ageMs: number): string {
 function ScanChecklist({
   coverage,
   scannedUrl,
+  redirectPermissionGranted,
 }: {
   coverage?: DetectionCoverage;
   scannedUrl: string;
+  redirectPermissionGranted?: boolean;
 }) {
   const checks = [
     ["URL and domain", coverage?.url && coverage.domainIdentity],
@@ -85,6 +91,13 @@ function ScanChecklist({
     ["Domain reputation", coverage?.reputation],
   ] as const;
   const usesHttp = scannedUrl.toLowerCase().startsWith("http://");
+  const statusText = (label: string, available: boolean | undefined): string => {
+    if (available) return "checked";
+    if (label === "Redirect chain" && redirectPermissionGranted === false) {
+      return "off (optional — enable in Settings)";
+    }
+    return "unavailable";
+  };
 
   return (
     <section
@@ -102,7 +115,7 @@ function ScanChecklist({
               {available ? "✓" : "!"}
             </span>
             <span>
-              {label}: {available ? "checked" : "unavailable"}
+              {label}: {statusText(label, available)}
             </span>
           </li>
         ))}
@@ -452,6 +465,8 @@ export function App({
               <div className="space-y-3">
                 {result.verdict && <VerdictCard verdict={result.verdict} />}
 
+                {result.page && <PageOverview page={result.page} />}
+
                 {result.aiAvailable && (
                   <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
                     AI-enhanced analysis
@@ -473,6 +488,9 @@ export function App({
                 <ScanChecklist
                   coverage={result.coverage}
                   scannedUrl={result.scannedUrl}
+                  {...(typeof result.redirectPermissionGranted === "boolean"
+                    ? { redirectPermissionGranted: result.redirectPermissionGranted }
+                    : {})}
                 />
 
                 {result.factors.length > 0 && (

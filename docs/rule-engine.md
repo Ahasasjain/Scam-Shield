@@ -110,24 +110,34 @@ ScoreResult { score: 0-100; riskLevel; breakdown[] }
 
 Source: [`extension/src/services/scanner/urlAnalyzer.ts`](../extension/src/services/scanner/urlAnalyzer.ts). All rules in this file are `category: "url"`.
 
-| Rule id                   | Severity | Points | What it detects                                                                                                                                                                  |
-| ------------------------- | -------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url-excessive-length`    | low      | 2      | URL longer than 200 characters. Long course, search, and checkout URLs are routine, so this is never enough to correlate on its own.                                             |
-| `url-ip-host`             | high     | 18     | Host is a raw IPv4 address (e.g. `http://192.168.1.1/login`). Legitimate brands almost never serve login pages from bare IPs.                                                    |
-| `url-suspicious-tld`      | medium   | 10     | TLD is in a list of frequently-abused suffixes (`zip`, `mov`, `tk`, `ml`, `xyz`, `top`, …). Not a verdict on its own — many legitimate sites use these TLDs.                     |
-| `url-punycode`            | high     | 16     | Hostname contains `xn--` (punycode). Used to render lookalike characters that mimic trusted brands.                                                                              |
-| `url-lookalike-domain`    | critical | 24     | Registrable domain matches a known brand after applying a homoglyph normalization table (`0→o`, `1→l`, `vv→w`, `rn→m`, …). Example: `paypa1.com` → `paypal` after normalization. |
-| `url-brand-impersonation` | high     | 20     | Hostname contains a brand keyword but the registrable domain is _not_ the brand's official domain (e.g. `paypal.secure-login.evil.xyz`).                                         |
-| `url-nested-subdomains`   | medium   | 10     | Three or more subdomain levels — classic pattern of `login.bank.com.evil.io`.                                                                                                    |
-| `url-hyphen-overload`     | low      | 6      | Three or more hyphens in the hostname — throwaway phishing domains often have several.                                                                                           |
-| `url-encoded-chars`       | medium   | 8      | Five or more percent-encoded sequences in the URL — used to hide the true destination.                                                                                           |
-| `url-brand-in-path`       | low      | 5      | A brand name appears in the path or query of an unrelated domain (after we've already ruled out full impersonation).                                                             |
+| Rule id                     | Severity | Points | What it detects                                                                                                                                                                       |
+| --------------------------- | -------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url-explicit-phishing-name`| high     | 22     | Registrable domain contains `phishing`, `scam`, `malware`, `credential`, or `steal` (e.g. `credential-steal.example`). Warning only, not proof.                                       |
+| `url-excessive-length`      | low      | 2      | URL longer than 200 characters. Long course, search, and checkout URLs are routine, so this is never enough to correlate on its own.                                                  |
+| `url-ip-host`               | high     | 18     | Host is a raw public IPv4 address (e.g. `http://192.0.2.10/login`). Private/loopback literals are excluded.                                                                             |
+| `url-suspicious-tld`        | low      | 3      | TLD is in a list of frequently-abused suffixes (`zip`, `mov`, `tk`, `ml`, `xyz`, `top`, …). Not a verdict on its own — many legitimate sites use these TLDs.                          |
+| `url-punycode`              | low      | 3      | Hostname contains `xn--` (punycode). Used for lookalike characters, but also the normal encoding for legitimate internationalized domains.                                              |
+| `url-nested-subdomains`     | low      | 3      | Three or more subdomain levels — classic pattern of `login.bank.com.evil.io`.                                                                                                         |
+| `url-hyphen-overload`       | low      | 2      | Three or more hyphens in the hostname — throwaway phishing domains often have several.                                                                                                |
+| `url-encoded-chars`         | low      | 3      | Heavy percent-encoding used to hide the true destination.                                                                                                                             |
+| `url-brand-in-subdomain`    | high     | 22     | Brand appears in an unrelated subdomain (`google.login.attacker.example`). Decisive enough to warn without page analysis.                                                            |
+| `url-lookalike-domain`      | high     | 24     | Registrable domain resembles a known brand after homoglyph normalization (`0→o`, `1→l`, `rn→m`, Unicode confusables). Example: `paypa1.com` → `paypal`.                              |
+| `url-lookalike-domain-strong`| critical| 30     | Near-exact variant of an official domain, including exact labels of distinctive brands on unlisted TLDs (`paypal.co`, `google.net`, `microsoft.org`). Generic-word brands use `url-brand-on-unlisted-tld` instead. |
+| `url-brand-on-unlisted-tld` | medium   | 10     | Exact generic-word brand label on an unlisted TLD (`proton.com`, `apple.co`, `max.io`). Ambiguous: verified regional domains and unrelated companies both exist. Escalates only with a high-abuse TLD; a plain login form is not enough. |
+| `url-brand-keyword-domain`  | high     | 18     | No-separator compound of a brand and credential keyword (`paypalverify.com`), including inside a subdomain. Decisive even before page analysis; generic-word brands require a credential term (`login`, `verify`, `secure`). |
+| `url-brand-in-userinfo`     | critical | 28     | A domain-like brand sits before `@` (`https://paypal.com@evil.example`), so the visible brand is not the real host. Private/local hosts are excluded.                                |
+| `url-brand-in-sensitive-path`| high    | 22     | Brand plus a credential path shape on an unrelated domain (`/paypal/login`, `/secure/apple/id/verify`, `/paypal-account-verify`).                                                     |
+| `url-brand-in-path`         | low      | 2      | A brand appears in the path of an unrelated domain without a credential path shape. Supporting evidence only.                                                                         |
 
 **Implementation notes:**
 
-- The homoglyph map and brand list are private constants in [`urlAnalyzer.ts`](../extension/src/services/scanner/urlAnalyzer.ts).
-- The registrable-domain approximation is "last two labels" — adequate for V1; a Public Suffix List integration is a future improvement.
-- Suspicious TLD and shortener lists are intentionally data-driven (single `Set<string>` constant) so they can be updated without code changes.
+- The brand registry, Unicode confusables map, punycode decoder, and public-suffix parsing live in [`domainIdentity.ts`](../extension/src/utils/domainIdentity.ts). URL rules consume `DomainIdentity` rather than re-deriving brand ownership.
+- Official status requires an exact registrable-domain match or a label-boundary suffix match against `officialDomains`. The suffix path handles PSL gaps (`amazon.com.be` parses as `com.be`), and the allowlist must keep verified regional domains (`google.com.br`, `apple.com.tr`, `ebay.co.uk`, `hsbc.co.in`, …). Ownership is never inferred from a matching label alone.
+- Exact brand labels on unlisted TLDs are split by ambiguity. Distinctive brands (`paypal`, `google`, `microsoft`) remain lookalikes; generic-word brands (`apple`, `proton`, `max`, `zoom`, `slack`, `ledger`, `chase`, `kraken`) use `brand-on-unlisted-tld` and need a high-abuse TLD before warning. `proton.com` is a car company, not Proton Mail.
+- Lookalike matching evaluates the whole label and each hyphen/underscore token, on the registrable label and every subdomain label. This catches `micros0ft-login.example`, `faceb00k-login.example`, and `g00gle.evil.example`; a literal brand token such as `my-apple-store.example` is not impersonation by itself.
+- `brand-keyword` compounds require both a brand and a credential term, and generic-word brands (`apple`, `ledger`, `chase`, …) additionally require a strong term such as `login`, `verify`, or `secure` (`support` is not enough). Once formed, the compound is decisive even without page analysis. A compound inside the path is handled by the separate credential-path rule.
+- Editorial/help paths (`/blog`, `/docs`, `/help`, `/support`, `/tutorials`, `how-to` slugs) suppress the strong path rule so an article about “PayPal login” stays low-risk.
+- The suspicious-TLD list is a data-driven `Set<string>` in [`extension/src/utils/tlds.ts`](../extension/src/utils/tlds.ts).
 
 ### 4.2 HTTPS / transport rules
 
@@ -264,7 +274,7 @@ The score breakdown groups deductions by category (`url`, `https`, `page`, `redi
 
 False positives are the most damaging failure mode for a security tool. The engine is biased toward conservatism in several ways:
 
-1. **No rule alone is decisive.** Even `url-lookalike-domain` (critical, 24 pts) only drops the score to 76, which is still "Low risk". The critical band is reached when critical-severity findings **combine** with other indicators.
+1. **Weak structural rules are never decisive.** Length, TLD, punycode, nesting, hyphens, and encoding only add small deductions. High-confidence impersonation shapes (a brand in URL userinfo, a brand on a credential path, a brand in an unrelated subdomain, a distinctive brand's exact label on an unlisted TLD, or a `brand-keyword` compound) can warn without page analysis. Generic-word brands on unlisted TLDs are deliberately weaker (`brand-on-unlisted-tld`) and require a high-abuse TLD. Each shape is narrowly scoped, and editorial paths plus private/local hosts are exempt where relevant.
 2. **Subdomain depth, hyphen count, and TLD are low/medium severity.** A legitimate site with a `company-name.io` URL is not punished.
 3. **The "HTTPS ≠ safe" stance is hard-coded into the UI** ([`RecommendationCard.tsx`](../extension/src/components/RecommendationCard.tsx)). The "safe" label is "No significant indicators detected" — never "Safe".
 4. **Skipped rules are recorded, not silently dropped.** The `RuleEngineResult.skippedRuleIds` array reports which rules were skipped because their signals weren't collected. A future improvement can render a "5 of 15 rules could not be evaluated" banner.

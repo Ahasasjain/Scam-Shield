@@ -162,6 +162,30 @@ export function isUrlShortener(hostname: string): boolean {
   return URL_SHORTENERS.has(hostname.toLowerCase());
 }
 
+/**
+ * Path prefixes that commonly contain an article, tutorial, help page, or
+ * documentation quoting a brand or security warning. Used to keep legitimate
+ * editorial content from being treated as the page's own claim.
+ */
+export function isEditorialPath(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const pathname = new URL(rawUrl).pathname.toLowerCase();
+    const editorialSegment =
+      /\/(blog|news|article|articles|learn|docs|documentation|help|support|security|wiki|guide|guides|knowledge|resources|tutorial|tutorials|faq|answers|forum|forums|community|discussion|discussions)(\/|$)/;
+    // Tutorial slugs often hyphenate the marker (`paypal-how-to-login`)
+    // instead of using it as a standalone path segment. Only these clearly
+    // editorial words get the looser hyphen-boundary match; words such as
+    // "security" must stay path-delimited so `/security-alert` is still
+    // treated as a scareware page, not an article.
+    const tutorialSlug =
+      /(?:^|[/_-])(how-to|howto|tutorial|tutorials)(?:[/_-]|$)/;
+    return editorialSegment.test(pathname) || tutorialSlug.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function hasExcessiveEncoding(url: string): boolean {
   const encoded = url.match(/%[0-9a-fA-F]{2}/g);
   return (encoded?.length ?? 0) >= 5;

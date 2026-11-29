@@ -60,7 +60,8 @@ Invariants to preserve:
   correct answer when no provider gave coverage. Do not reintroduce a `null` return.
 - An `UNAVAILABLE` result is cached for only 60 s (vs 30 min for a real negative).
   A long TTL turns a transient outage into a persistent false negative.
-- The extension's threat cache key is versioned (`threatCache:v2`). Bump the version
+- The extension's threat cache key is versioned (`threatCache:v3`; v3 stores match
+  confidence so a medium host match is never replayed as "confirmed"). Bump the version
   whenever the cached shape or the meaning of a cached status changes, or an older
   build's cached "clean" verdicts will be misread as current evidence.
 - `ThreatIntelMatch.evidence[].verdict` must be `"unknown"` for a miss. It was
@@ -133,6 +134,24 @@ marked `cached: true` with `cacheAgeMs` so the UI can show "Cached result · Res
 `SCAN_WEBSITE` accepts `force: true` (added to `scanRequestSchema`) to bypass it.
 Changed page content ⇒ different hash ⇒ full rescan.
 
+## Page profile and brand-claim detection
+
+- `COLLECT_PAGE_SIGNALS` also returns a `profile` (title, meta description, site name,
+  h1, og:type, JSON-LD types, structural counts, ~1500-char visible-text excerpt; emails
+  and 7+ digit runs redacted). It feeds `describePage()` (the "What you're visiting" card),
+  `findUnbackedBrandClaim()`, and `buildPageContext()` → `ScanContext.pageContext` for the
+  AI. It is never put in `pageSignalsSchema` or history. `buildPageContext()` withholds the
+  text excerpt on official/trusted-subdomain domains (inboxes, bank dashboards); the server
+  re-redacts (`redactText`). The Groq prompt treats `pageContext` as untrusted data.
+- AI runs on every **user-initiated** scan (`SCAN_WEBSITE` → origin `"user"`) of a non-brand
+  domain; auto-scans still use `decideAiNeed()` triggers to protect the rate limit. A cached
+  auto-scan result without AI is bypassed for a user scan. The AI returns `siteSummary` /
+  `siteCategory`, shown in the overview card.
+- `page-brand-claim-mismatch` fires only when the title/site name names a curated brand,
+  the domain relationship is `unrelated`, the page collects credentials/payment data,
+  the path is not editorial or `/owa`, and the title does not also name the site's own
+  domain label. GitHub, Outlook, and generic-word brands are deliberately not in the list.
+
 ## Privacy hardening (spec §16)
 
 - `sanitizeUrl()` in `groqAnalyzer.ts` redacts sensitive **path segments**, not just
@@ -196,10 +215,51 @@ so cached scans that skipped injection still warn. Surprising when testing.
 - **Unknown ≠ safe.** Any failed/unavailable threat-intel or RDAP lookup must surface
   `available: false` and be reflected in `DetectionCoverage`. Never cache or default a
   failure to "benign" (`threatIntelligenceAnalyzer.ts`, `server/.../threatLookup.ts`).
-- **AI never decides.** AI indicators are additive evidence only; they cannot downgrade a
+- **AI never decides alone.** AI indicators are additive evidence only; they cannot downgrade a
   deterministic or threat-intel finding. `decideAiNeed()` skips AI entirely when threat
-  intel matched.
+  intel matched. The one exception: `deriveVerdict()` lifts SAFE/LOW_RISK/UNKNOWN to
+  SUSPICIOUS (never higher) when the AI says high/critical with confidence ≥ 80 on a
+  non-brand domain. An AI "safe" opinion adds no deductions.
 - **Probabilistic language only.** No "definitely safe/scam" copy in UI, prompts, or docs.
+- **Brand ownership is exact-domain or verified regional, never label-only.**
+  `classifyDomain()` may only treat a domain as official when its full hostname is covered
+  by `officialDomains`: an exact registrable-domain match or a label-boundary suffix. The
+  suffix path handles PSL gaps (`psl.get("amazon.com.be")` returns `com.be`, so
+  `www.amazon.com.be` would otherwise look like a brand subdomain of an unrelated
+  `com.be`). Keep the verified regional entries for Google, Apple, Amazon, eBay, Yahoo,
+  Samsung, HSBC/Citi/ICICI, Walmart, etc. Treating every exact brand label on another TLD
+  as impersonation produced false positives on genuine `google.com.br`, `apple.com.tr`,
+  `apple.co.jp`, `ebay.co.uk`, and `hsbc.co.in`. Do **not** assume `paypal.co` or
+  `google.net` is official just because the label matches.
+- **Exact brand labels on unlisted TLDs are split by ambiguity.** Distinctive brands
+  (`paypal`, `google`, `microsoft`) remain `lookalike`. Generic-word brands (`apple`,
+  `proton`, `max`, `zoom`, `slack`, `ledger`, `chase`, `kraken`) use the separate
+  `brand-on-unlisted-tld` relationship and only escalate with a high-abuse TLD; a plain
+  login form is not enough because `proton.com` is a car company, not Proton Mail. Do not
+  collapse this back into `lookalike` or every generic brand login portal becomes a false
+  positive.
+- **Generic phishing needs a deceptive signal, not a clean login page.** A fake security
+  warning always qualifies; urgency qualifies only with URL/domain corroboration (odd TLD,
+  hyphen/nesting, punycode, raw IP, newly registered domain). Contest/copy noise on an
+  otherwise ordinary page must stay LOW_RISK.
+- **Brand+keyword compounds are a separate `brand-keyword` relationship, not lookalikes.**
+  `paypalverify.example` qualifies; `appleaccount`/`ledgeraccount` do not unless a generic
+  brand is paired with a credential term (`login`, `verify`, `secure`; `support` is not
+  strong enough). The compound is decisive even before page analysis — a URL-only scan
+  must identify `paypalverify.example` / `netflixaccount.example`. A compound inside the
+  path is handled by the separate credential-path rule. Keep the shared
+  `domainIdentitySchema` enum and `DomainRelationship` union in sync.
+- **Lookalike matching evaluates hyphen tokens and every hostname label.** This is what
+  catches `micros0ft-login.example`, `faceb00k-login.example`, and `g00gle.evil.example`.
+  A literal brand token in `my-apple-store.example` must not become impersonation; only a
+  homoglyph/typo token or a brand-concatenated keyword qualifies.
+- **Sensitive-path detection is path-shape based.** The brand must start the first path
+  segment or follow an auth segment (`/paypal/login`, `/secure/paypal/login`), not merely
+  appear in an article slug. Editorial/help/tutorial paths and local/private hosts are
+  exempt. Do not broaden this to any brand mention in a path.
+- **Userinfo deception requires a domain-like username.** `paypal.com@evil.example` is the
+  classic shape and qualifies. A bare basic-auth username (`apple:password@internal`) does
+  not, and private/local hosts are excluded.
 - **No secrets in `extension/`.** `GROQ_API_KEY`, `GOOGLE_SAFEBROWSING_API_KEY` stay in the
   server env. Server must not log request bodies; pino redacts.
 - Backend `.env` is loaded relative to the module file (3 candidate paths) so the server
@@ -272,6 +332,13 @@ so cached scans that skipped injection still warn. Surprising when testing.
   removes the strongest threat signal.
 - `getFeedStatus()` distinguishes unloaded / stale / fresh. An empty feed must never be
   read as "checked, nothing found".
+- Feed matching (`openPhishFeed.ts#lookupFeed`) normalises both sides with `feedKeys()`
+  (case, scheme, fragment, trailing slash). Exact URL/path → `confirmed`, listed parent
+  path → `high`, same host → `medium` (HIGH_RISK, no tab block, since the host may be a
+  compromised legit site). On `SHARED_HOST_DOMAINS` (docs.google.com, dropbox.com,
+  sendgrid click links, …) host-level matching is disabled — one listed Google Form must
+  never flag all of Google Docs. URLhaus (`URLHAUS_FEED_URL`, `off` disables) adds
+  malware URLs with the same matching.
 - `tsup.config.ts` must keep `noExternal: ["@scamshield/shared"]` — `shared` ships raw
   TypeScript (`main: ./src/index.ts`), so leaving it external crashes `node dist/index.js`
   with `ERR_UNKNOWN_FILE_EXTENSION`.

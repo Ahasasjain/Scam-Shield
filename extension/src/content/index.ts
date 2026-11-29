@@ -133,11 +133,19 @@ const OTP_SELECTORS = [
   'input[name*="secure code" i]',
 ];
 
+/** Non-payment "card" fields: gift/loyalty/ID cards, greeting messages, holder names. */
+const CARD_EXCLUDES = [
+  "gift", "loyal", "member", "reward", "discount", "message", "holder", "business",
+  "library", "idcard", "id_card", "postcard", "scorecard", "flashcard", "greeting",
+];
+const notCard = (attr: string): string =>
+  CARD_EXCLUDES.map((word) => `:not([${attr}*="${word}" i])`).join("");
+
 /** Payment card number fields. */
 const CARD_SELECTORS = [
   'input[autocomplete="cc-number"]',
-  'input[name*="card" i]',
-  'input[id*="card" i]',
+  `input[name*="card" i]${notCard("name")}`,
+  `input[id*="card" i]${notCard("id")}`,
   'input[placeholder*="card number" i]',
 ];
 
@@ -184,7 +192,7 @@ const PERSONAL_SELECTORS = [
   'input[name*="dateofbirth" i]',
   'input[name*="date_of_birth" i]',
   'input[id*="dateofbirth" i]',
-  'input[name*="dob" i]',
+  'input[name*="dob" i]:not([name*="adobe" i])',
   'input[name*="birthdate" i]',
   'input[name*="birth date" i]',
 ];
@@ -261,6 +269,7 @@ function isUserEditableInput(element: Element): boolean {
   const type = (element.getAttribute("type") ?? "text").toLowerCase();
   if (NON_INPUT_TYPES.has(type)) return false;
   if (element.disabled || element.readOnly) return false;
+  if (element.closest("fieldset[disabled]")) return false;
   if (element.closest("[hidden], [aria-hidden='true']")) return false;
   return true;
 }
@@ -828,7 +837,9 @@ const FAKE_WARNING_PATTERNS = [
   /your\s+computer\s+has\s+(a\s+)?virus/i,
   /system\s+scan\s+detected/i,
   /(browser|chrome)\s+has\s+been\s+blocked/i,
-  /critical\s+(error|alert)\s*[:!]/i,
+  // Monitoring dashboards and status pages say "Critical alert:" legitimately;
+  // scareware pairs it with an infection claim or a call-now demand.
+  /critical\s+(security\s+)?(error|alert)\s*[:!][^\n]{0,120}(virus|infect|malware|hacked|call|toll.?free|helpline)/i,
   /call\s+(support|tech( nical)? support)\s+now/i,
   /windows\s+defender\s*[:]\s*(threat|virus)/i,
 ];
@@ -922,7 +933,136 @@ function baseDomain(hostname: string): string {
   return lastTwo;
 }
 
-function collectSignals(): CollectedPageSignals {
+/**
+ * Descriptive metadata for the "What you're visiting" card. Public page
+ * metadata only (title, meta description, headings, structural counts) —
+ * never input values. Kept local: the background does not forward it to the
+ * AI backend or into history.
+ */
+export interface CollectedPageProfile {
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  heading: string | null;
+  language: string | null;
+  ogType: string | null;
+  structuredTypes: string[];
+  wordCount: number;
+  formCount: number;
+  linkCount: number;
+  imageCount: number;
+  hasVideo: boolean;
+  hasArticle: boolean;
+  hasSearchInput: boolean;
+  priceMentions: number;
+  /** First ~1500 chars of visible text, emails and long numbers redacted. */
+  textExcerpt: string | null;
+  /** Hostnames of cross-origin images, icons, stylesheets and scripts. */
+  resourceHosts: string[];
+}
+
+const EMAIL_PATTERN = /[^\s@<>()"']+@[^\s@<>()"']+\.[a-z]{2,}/gi;
+const LONG_NUMBER_PATTERN = /\+?\d(?:[\s.-]?\d){6,}/g;
+
+function cleanText(value: string | null | undefined, max: number): string | null {
+  if (!value) return null;
+  const text = value.replace(/\s+/g, " ").trim().replace(EMAIL_PATTERN, "[email]");
+  if (!text) return null;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function metaContent(selector: string): string | null {
+  return document.querySelector(selector)?.getAttribute("content") ?? null;
+}
+
+function structuredDataTypes(): string[] {
+  const types = new Set<string>();
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > 3 || types.size >= 8 || node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node.slice(0, 20)) visit(item, depth + 1);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    const type = record["@type"];
+    for (const value of Array.isArray(type) ? type : [type]) {
+      if (typeof value === "string" && value.length <= 40) types.add(value);
+    }
+    if (record["@graph"]) visit(record["@graph"], depth + 1);
+  };
+  for (const script of Array.from(
+    document.querySelectorAll('script[type="application/ld+json"]'),
+  ).slice(0, 5)) {
+    const raw = script.textContent ?? "";
+    if (raw.length > 100_000) continue;
+    try {
+      visit(JSON.parse(raw), 0);
+    } catch {
+      // Malformed JSON-LD is common; it is optional metadata.
+    }
+  }
+  return Array.from(types);
+}
+
+function collectProfile(bodyText: string): CollectedPageProfile {
+  const words = bodyText.trim() ? bodyText.trim().split(/\s+/).length : 0;
+  return {
+    title: cleanText(document.title, 160),
+    description: cleanText(
+      metaContent('meta[name="description" i]') ??
+        metaContent('meta[property="og:description" i]'),
+      300,
+    ),
+    siteName: cleanText(
+      metaContent('meta[property="og:site_name" i]') ??
+        metaContent('meta[name="application-name" i]'),
+      60,
+    ),
+    heading: cleanText(document.querySelector("h1")?.textContent, 160),
+    language: cleanText(document.documentElement.getAttribute("lang"), 16),
+    ogType: cleanText(metaContent('meta[property="og:type" i]'), 40),
+    structuredTypes: structuredDataTypes(),
+    wordCount: words,
+    formCount: document.forms.length,
+    linkCount: document.links.length,
+    imageCount: document.images.length,
+    hasVideo: document.querySelector("video") !== null,
+    hasArticle: document.querySelector("article") !== null,
+    hasSearchInput:
+      document.querySelector('input[type="search"], input[name="q"]') !== null,
+    priceMentions: Math.min(
+      (bodyText.match(/(?:[$€£₹¥]\s?\d|\b(?:usd|eur|inr|rs\.?)\s?\d)/gi) ?? []).length,
+      100,
+    ),
+    textExcerpt: cleanText(bodyText.slice(0, 4000), 1500)?.replace(
+      LONG_NUMBER_PATTERN,
+      "[number]",
+    ) ?? null,
+    resourceHosts: crossOriginResourceHosts(),
+  };
+}
+
+function crossOriginResourceHosts(): string[] {
+  const hosts = new Set<string>();
+  const own = globalThis.location.hostname.toLowerCase();
+  const elements = document.querySelectorAll(
+    'img[src], link[rel~="icon" i][href], link[rel~="stylesheet" i][href], script[src]',
+  );
+  for (const element of Array.from(elements).slice(0, 300)) {
+    const raw = element.getAttribute("src") ?? element.getAttribute("href");
+    if (!raw) continue;
+    try {
+      const host = new URL(raw, globalThis.location.href).hostname.toLowerCase();
+      if (host && host !== own) hosts.add(host);
+    } catch {
+      // Unparseable attribute — not a resource origin.
+    }
+    if (hosts.size >= 50) break;
+  }
+  return Array.from(hosts);
+}
+
+function collectSignals(bodyText: string): CollectedPageSignals {
   const isHttps = globalThis.location.protocol === "https:";
 
   const pageKinds = kindsIn(document);
@@ -947,12 +1087,6 @@ function collectSignals(): CollectedPageSignals {
   const suspiciousDownloadCount = Array.from(
     document.querySelectorAll("a[href]"),
   ).filter((a) => DOWNLOAD_EXTENSIONS.test(a.getAttribute("href") ?? "")).length;
-
-  // Visible text scan — bounded to avoid expensive traversal on huge pages.
-  // `innerText` forces a synchronous layout/reflow, which is very costly on
-  // large SPAs, so it is guarded: a page that throws here must not fail the
-  // entire signal collection.
-  const bodyText = readVisibleText();
 
   // §22–§23: form-action origin analysis. Structural attributes only —
   // never reads input values.
@@ -1053,7 +1187,16 @@ if (!state.installed) {
 
   if (type === "COLLECT_PAGE_SIGNALS") {
     try {
-      sendResponse({ ok: true, signals: collectSignals() });
+      // `innerText` forces a synchronous layout, so read it once for both.
+      const bodyText = readVisibleText();
+      const signals = collectSignals(bodyText);
+      let profile: CollectedPageProfile | null = null;
+      try {
+        profile = collectProfile(bodyText);
+      } catch {
+        // The description card is optional; detection must not depend on it.
+      }
+      sendResponse({ ok: true, signals, profile });
     } catch {
       sendResponse({ ok: false, reason: "Signal collection failed" });
     }

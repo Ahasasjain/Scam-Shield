@@ -17,6 +17,30 @@ function formWith(html: string): HTMLFormElement {
   return form;
 }
 
+describe("non-payment card and look-alike fields", () => {
+  it.each([
+    '<input name="gift_card_code">',
+    '<input name="loyaltyCardNumber">',
+    '<input id="card-message">',
+    '<input name="cardholder_name">',
+    '<input name="adobe_id_dob_hint">',
+  ])("does not treat %s as payment or personal data", (input) => {
+    const kinds = kindsIn(formWith(input));
+    expect(kinds).not.toContain("card");
+    if (input.includes("adobe")) expect(kinds).not.toContain("personal");
+  });
+
+  it("still detects a real card number field", () => {
+    expect(kindsIn(formWith('<input name="cardNumber">'))).toContain("card");
+  });
+
+  it("ignores inputs inside a disabled fieldset", () => {
+    expect(
+      kindsIn(formWith('<fieldset disabled><input type="password"></fieldset>')),
+    ).toEqual([]);
+  });
+});
+
 describe("high-impact sensitive form detection", () => {
   it.each([
     ['<input type="password">', "password"],

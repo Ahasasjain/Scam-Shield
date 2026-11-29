@@ -3,6 +3,7 @@ import {
   isTrustedAuthDestination,
   isTrustedPaymentDestination,
 } from "@/utils/trustedServices";
+import { brandDisplayName } from "@/utils/pageProfile";
 import type { DetectionRule } from "./ruleEngine";
 
 /**
@@ -69,6 +70,21 @@ export const contentRules: DetectionRule[] = [
           : undefined,
       };
     },
+  },
+  {
+    id: "page-brand-claim-mismatch",
+    name: "Page claims to be a brand it does not belong to",
+    description:
+      "The page titles itself as a well-known brand and asks for credentials or payment details, but the website is not one of that brand's official domains — the typical shape of a copied phishing page.",
+    severity: "high",
+    points: 22,
+    category: "page",
+    evaluate: ({ pageClaimedBrand, urlSignals }) => ({
+      matched: typeof pageClaimedBrand === "string" && pageClaimedBrand.length > 0,
+      explanation: pageClaimedBrand
+        ? `The page presents itself as ${brandDisplayName(pageClaimedBrand)}, but ${urlSignals.registrableDomain || urlSignals.hostname} is not an official ${brandDisplayName(pageClaimedBrand)} domain.`
+        : undefined,
+    }),
   },
   {
     id: "page-payment-form",

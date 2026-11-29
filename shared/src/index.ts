@@ -75,6 +75,8 @@ export const domainIdentitySchema = z.object({
     "trusted-subdomain",
     "brand-in-subdomain",
     "lookalike",
+    "brand-keyword",
+    "brand-on-unlisted-tld",
     "brand-in-path",
     "unrelated",
   ]),
@@ -88,6 +90,28 @@ export const redirectSignalsSchema = z.object({
   crossOriginHops: z.number().int().nonnegative(),
   finalUrl: z.string(),
 });
+
+/**
+ * Public, already-rendered page content used by the AI to describe the site.
+ * Redacted on the client (emails, long digit runs) and again on the server.
+ * Never contains form values: `innerText` does not include input values.
+ * Only sent for domains that are not verified brand domains.
+ */
+export const pageContextSchema = z.object({
+  title: z.string().max(200).nullable(),
+  description: z.string().max(400).nullable(),
+  siteName: z.string().max(80).nullable(),
+  heading: z.string().max(200).nullable(),
+  language: z.string().max(16).nullable(),
+  category: z.string().max(40),
+  structuredTypes: z.array(z.string().max(40)).max(8),
+  textExcerpt: z.string().max(2000).nullable(),
+  wordCount: z.number().int().nonnegative(),
+  linkCount: z.number().int().nonnegative(),
+  formCount: z.number().int().nonnegative(),
+});
+
+export type PageContext = z.infer<typeof pageContextSchema>;
 
 export const domainSignalsSchema = z.discriminatedUnion("available", [
   z.object({
@@ -109,6 +133,7 @@ export const scanContextSchema = z.object({
   redirectSignals: redirectSignalsSchema.optional(),
   domainSignals: domainSignalsSchema.optional(),
   domainIdentity: domainIdentitySchema.optional(),
+  pageContext: pageContextSchema.optional(),
 });
 
 export type UrlSignals = z.infer<typeof urlSignalsSchema>;
@@ -145,6 +170,10 @@ export const aiAnalysisResultSchema = z.object({
   summary: z.string().min(1).max(2000),
   indicators: z.array(aiIndicatorSchema).max(20),
   recommendation: z.string().min(1).max(1000),
+  /** Plain-language description of what the website is / does. */
+  siteSummary: z.string().min(1).max(600).optional(),
+  /** Short category label, e.g. "AI assistant", "Online bank". */
+  siteCategory: z.string().min(1).max(60).optional(),
 });
 
 export type AiIndicator = z.infer<typeof aiIndicatorSchema>;

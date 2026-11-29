@@ -134,7 +134,7 @@ function checkLocalFeeds(
       safeBrowsingStatus: "NO_KNOWN_THREAT",
       threatType: feedHit.threatType,
       confidence: feedHit.confidence,
-      source: "openphish",
+      source: feedHit.source,
     };
   }
 

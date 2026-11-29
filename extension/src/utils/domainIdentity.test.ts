@@ -3,6 +3,7 @@ import {
   BRANDS,
   LOOKALIKE_HIGH_SIMILARITY,
   classifyDomain,
+  decodePunycodeLabel,
   getRegistrableDomain,
   isOfficialBrandDomain,
   similarity,
@@ -158,6 +159,169 @@ describe("similarity does not self-match allowlisted labels", () => {
     const identity = classifyDomain("g00gle.example");
     expect(identity.relationship).toBe("lookalike");
     expect(identity.similarity).toBeGreaterThan(LOOKALIKE_HIGH_SIMILARITY);
+  });
+});
+
+describe("IDN homographs and compound brand impersonation", () => {
+  it("decodes punycode labels used by the classifier", () => {
+    expect(decodePunycodeLabel("xn--mnchen-3ya")).toBe("münchen");
+    expect(decodePunycodeLabel("xn--pple-43d")).toBe("аpple");
+    expect(decodePunycodeLabel("xn--pypal-4ve")).toBe("pаypal");
+    expect(decodePunycodeLabel("xn--")).toBeNull();
+    expect(decodePunycodeLabel("not-punycode")).toBeNull();
+  });
+
+  it.each([
+    "xn--pple-43d.example",
+    "xn--pypal-4ve.example",
+    "xn--ggle-55da.example",
+    "xn--mazon-3ve.example",
+  ])("treats the IDN homograph %s as a brand lookalike", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).toBe("lookalike");
+    expect(identity.similarity ?? 0).toBeGreaterThanOrEqual(
+      LOOKALIKE_HIGH_SIMILARITY,
+    );
+  });
+
+  it.each(["xn--mnchen-3ya.example", "münchen.example"])(
+    "does not flag the ordinary internationalised domain %s",
+    (hostname) => {
+      const identity = classifyDomain(hostname);
+      expect(identity.relationship).not.toBe("lookalike");
+      expect(identity.relationship).not.toBe("brand-keyword");
+      expect(identity.relationship).not.toBe("brand-in-subdomain");
+    },
+  );
+
+  it.each([
+    "paypalverify.example",
+    "securepaypalverify.example",
+    "netflixaccount.example",
+    "applelogin.example",
+  ])("recognises the brand + keyword compound %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).toBe("brand-keyword");
+    expect(identity.detectedBrand).toBeDefined();
+  });
+
+  it.each([
+    "paypalverify.evil.example",
+    "secure-paypalverify.attacker.example",
+  ])("recognises the compound brand in a subdomain %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).toBe("brand-keyword");
+    expect(identity.detectedBrand).toBeDefined();
+  });
+
+  it.each([
+    "appletreeaccounting.example",
+    "appleaccounting.example",
+    "appleaccount.example",
+    "ledgeraccount.example",
+    "chaseaccount.example",
+    "purchaseaccount.example",
+    "chaseaccounting.example",
+    "appleaccount.attacker.example",
+    "ledgeraccount.attacker.example",
+  ])("does not mistake the ordinary word %s for a brand compound", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).not.toBe("brand-keyword");
+    expect(identity.relationship).not.toBe("lookalike");
+  });
+});
+
+describe("concatenated brand + keyword in a path", () => {
+  it.each([
+    ["/paypalverify/login", "paypal"],
+    ["/secure-paypalverify/login", "paypal"],
+    ["/applelogin/login", "apple"],
+    ["/p%D0%B0ypal/login", "paypal"],
+  ])("recognises %s as a brand path", (path, brand) => {
+    const identity = classifyDomain("evil.example", path);
+    expect(identity.relationship).toBe("brand-in-path");
+    expect(identity.detectedBrand).toBe(brand);
+  });
+
+  it.each([
+    "/appleaccount/login",
+    "/appleaccounting/login",
+    "/ledgeraccount/login",
+    "/purchaseaccount/login",
+  ])("does not treat the ordinary word path %s as a brand", (path) => {
+    const identity = classifyDomain("evil.example", path);
+    expect(identity.relationship).not.toBe("brand-in-path");
+    expect(identity.relationship).not.toBe("brand-keyword");
+  });
+});
+
+describe("regional domains, generic TLDs, and token-level lookalikes", () => {
+  it.each([
+    "www.google.com.br",
+    "www.google.co.id",
+    "www.apple.com.tr",
+    "www.apple.co.jp",
+    "www.amazon.com.be",
+    "www.amazon.ie",
+    "www.ebay.co.uk",
+    "www.yahoo.co.jp",
+    "www.samsung.com.mx",
+    "www.hsbc.co.in",
+    "www.icicibank.co.in",
+    "www.walmart.com.mx",
+  ])("recognises the verified regional domain %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(["official", "trusted-subdomain"]).toContain(identity.relationship);
+    expect(identity.detectedBrand).toBeDefined();
+  });
+
+  it.each([
+    ["proton.com", "proton"],
+    ["max.io", "hbo"],
+    ["apple.co", "apple"],
+    ["zoom.co", "zoom"],
+    ["slack.co", "slack"],
+    ["ledger.co", "ledger"],
+  ])(
+    "treats the generic exact brand label %s as ambiguous, not a lookalike",
+    (hostname, brand) => {
+      const identity = classifyDomain(hostname);
+      expect(identity.relationship).toBe("brand-on-unlisted-tld");
+      expect(identity.detectedBrand).toBe(brand);
+    },
+  );
+
+  it.each([
+    "micros0ft-login.example",
+    "faceb00k-login.example",
+    "g00gle-login.example",
+    "gooogle-login.example",
+    "secure-micros0ft-login.example",
+  ])("detects the hyphenated homoglyph/typo token in %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).toBe("lookalike");
+    expect(identity.detectedBrand).toBeDefined();
+  });
+
+  it.each([
+    "g00gle.evil.example",
+    "micros0ft-login.evil.example",
+    "faceb00k.evil.example",
+  ])("detects the homoglyph/typo brand subdomain in %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).toBe("brand-in-subdomain");
+    expect(identity.detectedBrand).toBeDefined();
+  });
+
+  it.each([
+    "my-apple-store.example",
+    "apple-support.example",
+    "proton-support.example",
+  ])("does not turn a literal brand token into impersonation: %s", (hostname) => {
+    const identity = classifyDomain(hostname);
+    expect(identity.relationship).not.toBe("lookalike");
+    expect(identity.relationship).not.toBe("brand-keyword");
+    expect(identity.relationship).not.toBe("brand-in-subdomain");
   });
 });
 

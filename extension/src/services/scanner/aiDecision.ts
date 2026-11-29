@@ -15,6 +15,9 @@ const AI_TRIGGER_IDS = new Map<string, string>([
   ["url-lookalike-domain", "lookalike domain"],
   ["url-lookalike-domain-strong", "near-exact lookalike domain"],
   ["url-brand-in-subdomain", "brand impersonation in a subdomain"],
+  ["url-brand-keyword-domain", "brand name combined with a phishing term"],
+  ["url-brand-in-userinfo", "brand name in URL userinfo"],
+  ["url-brand-in-sensitive-path", "brand name on a credential path"],
   ["url-explicit-phishing-name", "phishing-related domain name"],
   ["page-cross-origin-credentials", "cross-origin credential submission"],
   ["page-payment-cross-origin", "cross-origin payment submission"],
@@ -23,6 +26,7 @@ const AI_TRIGGER_IDS = new Map<string, string>([
   ["page-banking-credentials", "banking credential request"],
   ["page-fake-verification", "fake KYC or refund verification"],
   ["page-fake-warnings", "fake security warning"],
+  ["page-brand-claim-mismatch", "page claims a brand the domain does not own"],
   ["page-giveaway-patterns", "giveaway or prize scam pattern"],
   ["corr-impersonation-credentials", "impersonation with credential collection"],
   [

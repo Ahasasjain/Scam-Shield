@@ -59,6 +59,44 @@ const validGroqJson = JSON.stringify({
 });
 
 describe("GroqAnalyzer", () => {
+  it("forwards re-redacted page context and returns the site summary", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      response(
+        200,
+        JSON.stringify({
+          ...JSON.parse(validGroqJson),
+          siteSummary: "A login page imitating a social network.",
+          siteCategory: "Social network login",
+        }),
+      ),
+    );
+    const analyzer = new GroqAnalyzer({ apiKey: "gsk-test", model: "m", fetchImpl });
+
+    const result = await analyzer.analyze({
+      ...context,
+      pageContext: {
+        title: "Log in",
+        description: null,
+        siteName: null,
+        heading: "Welcome back",
+        language: "en",
+        category: "sign-in",
+        structuredTypes: [],
+        textExcerpt: "Questions? mail help@victim.example or call 1-800-555-0199",
+        wordCount: 40,
+        linkCount: 3,
+        formCount: 1,
+      },
+    });
+
+    expect(result.siteSummary).toBe("A login page imitating a social network.");
+    expect(result.siteCategory).toBe("Social network login");
+    const body = String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body);
+    expect(body).toContain("Welcome back");
+    expect(body).not.toContain("help@victim.example");
+    expect(body).not.toContain("555-0199");
+  });
+
   it("maps a validated Groq response without exposing sensitive context", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

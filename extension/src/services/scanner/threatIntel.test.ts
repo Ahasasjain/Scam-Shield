@@ -26,6 +26,29 @@ beforeEach(() => {
 });
 
 describe("threat intelligence (spec §4–§7)", () => {
+  it("replays a cached medium match as medium, never as confirmed", async () => {
+    const provider = {
+      name: "stub",
+      lookupUrl: vi.fn(async () => ({
+        available: true,
+        matched: true,
+        status: "MATCH" as const,
+        safeBrowsingStatus: "NO_KNOWN_THREAT" as const,
+        threatType: "phishing",
+        confidence: "medium" as const,
+        source: "openphish",
+        checkedAt: Date.now(),
+      })),
+    };
+    const input = { normalizedUrl: "https://hacked.example/about", registrableDomain: "hacked.example" };
+    await lookupThreatIntelligence(input, provider);
+    const second = await lookupThreatIntelligence(input, provider);
+    expect(second.fromCache).toBe(true);
+    expect(second.match.confidence).toBe("medium");
+    expect(deriveVerdict({ score: 0, threatMatch: second.match, pageAnalyzed: true })).toBe(
+      "HIGH_RISK",
+    );
+  });
   it("returns available:false on network failure — never benign", async () => {
     const provider = new BackendThreatProvider({ baseUrl: "http://localhost:1" });
     const result = await provider.lookupUrl({
