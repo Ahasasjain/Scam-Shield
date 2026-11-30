@@ -1,13 +1,13 @@
 import type { PageOverview as PageOverviewData } from "@/utils/pageProfile";
 
 /**
- * "What you're visiting" — a plain-language description of the current page
- * built from its public metadata and the domain classifier. The page's own
- * title and description are claims made by the site, so they are labelled as
- * such and never presented as verified facts.
+ * "What you're visiting" — one plain-language description of the page. The
+ * AI summary replaces the rule-based description when available; the two are
+ * never shown together.
  */
 export function PageOverview({ page }: { page: PageOverviewData }) {
   const heading = page.siteName ?? page.title;
+  const summary = page.aiSummary ?? page.summary;
 
   return (
     <section
@@ -27,19 +27,8 @@ export function PageOverview({ page }: { page: PageOverviewData }) {
         </p>
       )}
 
-      {page.aiSummary && (
-        <div className="mt-2 rounded-xl border border-violet-500/20 bg-violet-500/[0.06] px-3 py-2">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-violet-600 dark:text-violet-300">
-            AI summary
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-            {page.aiSummary}
-          </p>
-        </div>
-      )}
-
       <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-        {page.summary}
+        {summary}
       </p>
 
       {page.claimedBrand && (
@@ -52,22 +41,8 @@ export function PageOverview({ page }: { page: PageOverviewData }) {
         </p>
       )}
 
-      {page.description && (
-        <div className="mt-2.5 rounded-xl bg-slate-500/[0.06] px-3 py-2 dark:bg-white/5">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
-            How the page describes itself (not verified)
-          </p>
-          <p className="mt-1 line-clamp-4 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-            {page.description}
-          </p>
-        </div>
-      )}
-
       {page.asksFor.length > 0 && (
-        <div
-          className="mt-2.5 flex flex-wrap gap-1.5"
-          aria-label="Information requested"
-        >
+        <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Information requested">
           {page.asksFor.map((item) => (
             <span
               key={item}

@@ -146,6 +146,56 @@ function ScanChecklist({
   );
 }
 
+const SEVERITY_ORDER: Record<RiskFactor["severity"], number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+/**
+ * Rule and correlation findings, strongest first. AI indicators live in the
+ * AI card so nothing is listed twice; low-severity observations are folded
+ * away because they are context, not reasons.
+ */
+function Findings({ factors }: { factors: RiskFactor[] }) {
+  const [showMinor, setShowMinor] = useState(false);
+  const ruleFactors = factors
+    .filter((factor) => factor.source !== "ai")
+    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+  if (ruleFactors.length === 0) return null;
+  const major = ruleFactors.filter((factor) => factor.severity !== "low");
+  const minor = ruleFactors.filter((factor) => factor.severity === "low");
+  const visible = major.length > 0 ? major : minor;
+  const hidden = major.length > 0 ? minor : [];
+
+  return (
+    <section aria-label="Why">
+      <h2 className="mb-1.5 px-1 text-sm font-semibold">
+        {major.length > 0 ? "Why" : "Observations"}
+      </h2>
+      <ul className="space-y-2">
+        {visible.map((factor) => (
+          <RiskFactorCard key={factor.id} factor={factor} />
+        ))}
+        {showMinor &&
+          hidden.map((factor) => <RiskFactorCard key={factor.id} factor={factor} />)}
+      </ul>
+      {hidden.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowMinor((value) => !value)}
+          className="mt-1.5 px-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+        >
+          {showMinor
+            ? "Hide minor observations"
+            : `Show ${hidden.length} minor observation${hidden.length === 1 ? "" : "s"}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
 const ERROR_TITLES: Record<string, string> = {
   unsupported_page: "Page can't be scanned",
   invalid_url: "Invalid address",
@@ -464,14 +514,13 @@ export function App({
             )}
 
             {autoWarning &&
-              riskLevel &&
-              (riskLevel === "high" || riskLevel === "critical") && (
+              (result?.verdict === "HIGH_RISK" || result?.verdict === "DANGEROUS") && (
                 <div
                   role="alert"
                   className="rounded-2xl border border-red-500/30 bg-gradient-to-br from-red-500/[0.12] to-transparent p-3.5 text-sm font-semibold leading-relaxed text-red-800 shadow-sm dark:text-red-200"
                 >
-                  Automatic scan flagged this website as {riskLevel} risk. Review the
-                  findings below before entering any information.
+                  Automatic scan flagged this website. Review the findings below before
+                  entering any information.
                 </div>
               )}
 
@@ -494,7 +543,9 @@ export function App({
 
             {!scanning && result && riskLevel && (
               <div className="space-y-3">
-                {result.verdict && <VerdictCard verdict={result.verdict} />}
+                {result.verdict && (
+                  <VerdictCard verdict={result.verdict} score={result.score} />
+                )}
 
                 {result.trustKey && (
                   <TrustControl
@@ -507,60 +558,33 @@ export function App({
                   />
                 )}
 
+                <Findings factors={result.factors} />
+
                 {result.page && <PageOverview page={result.page} />}
-
-                {result.aiAvailable && (
-                  <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
-                    AI-enhanced analysis
-                  </p>
-                )}
-
-                {(riskLevel === "high" || riskLevel === "critical") && (
-                  <div
-                    role="alert"
-                    className="rounded-2xl border border-red-500/25 bg-red-500/[0.07] p-3 text-xs font-medium leading-relaxed text-red-800 dark:text-red-200"
-                  >
-                    Avoid entering passwords, card information, OTPs, or personal
-                    information on this website unless you trust it.
-                  </div>
-                )}
 
                 <AIAnalysis ai={result.ai} />
 
-                <ScanChecklist
-                  coverage={result.coverage}
-                  scannedUrl={result.scannedUrl}
-                  {...(typeof result.redirectPermissionGranted === "boolean"
-                    ? { redirectPermissionGranted: result.redirectPermissionGranted }
-                    : {})}
-                />
-
-                {result.factors.length > 0 && (
-                  <section>
-                    <h2 className="mb-1.5 px-1 text-sm font-semibold">
-                      Findings ({result.factors.length})
-                    </h2>
-                    <ul className="space-y-2">
-                      {result.factors.map((factor) => (
-                        <RiskFactorCard key={factor.id} factor={factor} />
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
                 <details className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-white/10 dark:bg-white/5">
                   <summary className="cursor-pointer text-sm font-semibold tracking-tight">
-                    Why this verdict?
+                    What was checked
                   </summary>
-                  <div className="mt-2">
-                    <WhyThisScore breakdown={result.breakdown} />
+                  <div className="mt-2 space-y-3">
+                    <ScanChecklist
+                      coverage={result.coverage}
+                      scannedUrl={result.scannedUrl}
+                      {...(typeof result.redirectPermissionGranted === "boolean"
+                        ? { redirectPermissionGranted: result.redirectPermissionGranted }
+                        : {})}
+                    />
+                    {result.breakdown.length > 0 && (
+                      <WhyThisScore breakdown={result.breakdown} />
+                    )}
+                    <WebsiteInfo
+                      url={result.scannedUrl}
+                      scanDurationMs={result.durationMs}
+                    />
                   </div>
                 </details>
-
-                <WebsiteInfo
-                  url={result.scannedUrl}
-                  scanDurationMs={result.durationMs}
-                />
               </div>
             )}
           </>

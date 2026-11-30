@@ -12,6 +12,7 @@ import {
   type RiskVerdict,
   type SafeBrowsingStatus,
   type ScanRequest,
+  scoreToRiskLevel,
 } from "@shared/index";
 import { HttpAIAnalyzer } from "@/services/ai/aiAnalyzer";
 import { runRuleEngine } from "@/services/scanner";
@@ -29,6 +30,7 @@ import {
   deriveLimitations,
 } from "@/services/scanner/evidenceBuilder";
 import {
+  alignScoreWithVerdict,
   deriveVerdict,
   evaluateCorrelations,
 } from "@/services/scanner/correlationEngine";
@@ -364,6 +366,7 @@ async function handleScanWebsite(
     domainIdentity,
     threatMatch: threat.match,
     url: validated.url,
+    popularDomain,
   });
   const aiDecision = decideAiNeed(
     [...ruleFactors, ...preAiCorrelations],
@@ -429,12 +432,13 @@ async function handleScanWebsite(
       domainIdentity,
       threatMatch: threat.match,
       url: validated.url,
+      popularDomain,
     });
     const allFactors = [...baseFactors, ...correlationFactors];
-    const { score, riskLevel, breakdown } = calculateScore(
+    const { score, breakdown } = calculateScore(
       [...ruleFactors, ...threatFactors],
       ai.factors,
-      { domainIdentity, url: validated.url },
+      { domainIdentity, url: validated.url, popularDomain },
     );
     const verdict = deriveVerdict({
       score,
@@ -473,9 +477,10 @@ async function handleScanWebsite(
       safeBrowsingStatus,
     });
     const aiEnabled = ai.status.status === "enabled";
+    const displayScore = alignScoreWithVerdict(score, verdict);
     return {
-      score,
-      riskLevel,
+      score: displayScore,
+      riskLevel: scoreToRiskLevel(displayScore),
       verdict,
       coverage,
       factors: allFactors,

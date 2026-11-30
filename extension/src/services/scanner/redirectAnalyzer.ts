@@ -113,6 +113,32 @@ export const contentRules: DetectionRule[] = [
     }),
   },
   {
+    id: "page-account-threat-language",
+    name: "Threatens your account to rush you",
+    description:
+      "The page claims your account is locked, suspended or compromised and must be verified now. This is the most common phishing pretext; genuine sign-in pages do not threaten visitors.",
+    severity: "high",
+    points: 14,
+    category: "page",
+    evaluate: ({ pageSignals }) => ({
+      matched: (pageSignals?.accountThreatPatterns ?? 0) >= 1,
+      explanation: `${pageSignals?.accountThreatPatterns ?? 0} account-threat phrase(s) such as "your account has been locked" or "verify immediately".`,
+    }),
+  },
+  {
+    id: "page-account-threat-strong",
+    name: "Repeated account-threat pressure",
+    description:
+      "Several different account-threat phrases appear together (locked, verify immediately, act now to restore access) — scripted pressure typical of phishing kits.",
+    severity: "medium",
+    points: 6,
+    category: "page",
+    evaluate: ({ pageSignals }) => ({
+      matched: (pageSignals?.accountThreatPatterns ?? 0) >= 2,
+      explanation: `${pageSignals?.accountThreatPatterns ?? 0} distinct account-threat phrases.`,
+    }),
+  },
+  {
     id: "page-giveaway-patterns",
     name: "Giveaway / prize scam patterns",
     description:

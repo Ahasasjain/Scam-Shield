@@ -54,6 +54,8 @@ const VERDICT_STYLES: Record<
 
 interface VerdictCardProps {
   verdict: RiskVerdict;
+  /** Verdict-aligned safety score (0-100). */
+  score?: number;
 }
 
 /**
@@ -61,7 +63,7 @@ interface VerdictCardProps {
  * recommendation. No numeric score, no coverage noise — just whether the
  * site is reliable or not.
  */
-export function VerdictCard({ verdict }: VerdictCardProps) {
+export function VerdictCard({ verdict, score }: VerdictCardProps) {
   const style = VERDICT_STYLES[verdict];
 
   return (
@@ -89,12 +91,22 @@ export function VerdictCard({ verdict }: VerdictCardProps) {
             <path d={style.icon} />
           </svg>
         </span>
-        <div className="min-w-0">
-          <p
-            className={`text-[10px] font-bold uppercase tracking-widest ${style.eyebrow}`}
-          >
-            Verdict
-          </p>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className={`text-[10px] font-bold uppercase tracking-widest ${style.eyebrow}`}
+            >
+              Verdict
+            </p>
+            {typeof score === "number" && verdict !== "UNKNOWN" && (
+              <span
+                className={`text-xs font-bold tabular-nums ${style.eyebrow}`}
+                title="Safety score: 100 means no risk indicators were found"
+              >
+                Safety {score}/100
+              </span>
+            )}
+          </div>
           <h2
             className={`mt-0.5 text-[17px] font-bold tracking-tight ${style.title}`}
           >

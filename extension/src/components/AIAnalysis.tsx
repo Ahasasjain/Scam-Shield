@@ -26,7 +26,7 @@ function isAiResult(value: unknown): value is AiAnalysisResult {
  * graceful-unavailable message, or nothing when AI is off.
  */
 export function AIAnalysis({ ai }: AIAnalysisProps) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   if (ai.status === "disabled") return null;
 
@@ -83,58 +83,61 @@ export function AIAnalysis({ ai }: AIAnalysisProps) {
     );
   }
 
+  const opinion = AI_OPINION[result.riskLevel];
+
   return (
     <section
-      aria-label="AI analysis"
-      className="rounded-2xl border border-violet-500/25 bg-gradient-to-br from-violet-500/[0.10] to-fuchsia-500/[0.05] p-3.5 shadow-sm dark:border-violet-400/20"
+      aria-label="AI assessment"
+      className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.05] p-3.5 shadow-sm dark:border-violet-400/20"
     >
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between text-left"
+        className="flex w-full items-center justify-between gap-2 text-left"
       >
-        <h3 className="text-sm font-semibold text-violet-900 dark:text-violet-300">
-          AI Analysis
-        </h3>
-        <span className="flex items-center gap-2 text-xs text-violet-700 dark:text-violet-400">
-          <span className="tabular-nums">
-            Confidence {Math.round(result.confidence)}%
+        <span className="min-w-0">
+          <span className="block text-[10px] font-bold uppercase tracking-widest text-violet-600 dark:text-violet-300">
+            AI assessment
           </span>
+          <span className={`mt-0.5 block text-sm font-semibold ${opinion.tone}`}>
+            {opinion.label}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-xs text-violet-700 dark:text-violet-400">
+          <span className="tabular-nums">{Math.round(result.confidence)}% sure</span>
           <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
         </span>
       </button>
 
       {expanded && (
         <div className="mt-2 space-y-2">
-          <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
+          <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
             {result.summary}
           </p>
           {result.indicators.length > 0 && (
-            <ul className="space-y-1.5">
+            <ul className="list-disc space-y-1 pl-4 text-xs text-slate-600 dark:text-slate-400">
               {result.indicators.map((indicator) => (
-                <li
-                  key={indicator.id}
-                  className="rounded-lg bg-white p-2 text-xs dark:bg-neutral-900"
-                >
-                  <p className="font-medium text-neutral-900 dark:text-neutral-100">
-                    {indicator.title}{" "}
-                    <span className="font-normal text-neutral-500 dark:text-neutral-400">
-                      (−{indicator.points})
-                    </span>
-                  </p>
-                  <p className="mt-0.5 text-neutral-600 dark:text-neutral-400">
-                    {indicator.description}
-                  </p>
+                <li key={indicator.id}>
+                  <span className="font-medium text-slate-800 dark:text-slate-200">
+                    {indicator.title}
+                  </span>
+                  {" — "}
+                  {indicator.description}
                 </li>
               ))}
             </ul>
           )}
-          <p className="rounded-lg bg-white p-2 text-xs font-medium text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
-            Recommendation: {result.recommendation}
-          </p>
         </div>
       )}
     </section>
   );
 }
+
+const AI_OPINION: Record<AiAnalysisResult["riskLevel"], { label: string; tone: string }> = {
+  safe: { label: "No scam tactics found", tone: "text-emerald-700 dark:text-emerald-300" },
+  low: { label: "Minor concerns", tone: "text-slate-800 dark:text-slate-200" },
+  medium: { label: "Looks suspicious", tone: "text-amber-700 dark:text-amber-300" },
+  high: { label: "Likely a scam", tone: "text-red-700 dark:text-red-300" },
+  critical: { label: "Very likely a scam", tone: "text-red-700 dark:text-red-300" },
+};

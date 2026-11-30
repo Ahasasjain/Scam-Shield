@@ -34,6 +34,7 @@ export interface ScanContext {
     fakeSecurityWarnings: number;
     /** Optional for compatibility with page-signal payloads from older builds. */
     fakeVerificationPatterns?: number;
+    accountThreatPatterns?: number;
     externalScriptOrigins: string[];
     formActions?: Array<{
       actionOrigin: string | null;

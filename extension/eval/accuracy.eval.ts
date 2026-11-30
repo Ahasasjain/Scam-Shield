@@ -112,3 +112,116 @@ describe("detection accuracy (URL-only)", () => {
 
 /** Raise when detection improves; lowering it needs a written reason. */
 const RECALL_FLOOR = 0.9;
+
+type PageSignals = NonNullable<Parameters<typeof scanOffline>[1]>;
+
+function page(overrides: Partial<PageSignals>): PageSignals {
+  return {
+    hasLoginForm: false,
+    hasPasswordFieldsOnHttp: false,
+    hasPaymentForm: false,
+    urgencyLanguageCount: 0,
+    giveawayPatterns: 0,
+    fakeSecurityWarnings: 0,
+    externalScriptOrigins: [],
+    ...overrides,
+  };
+}
+
+const LOGIN = { hasLoginForm: true, sensitiveKinds: ["password"] };
+
+/** URL + page-signal scenarios: the page checks the URL-only CSV cannot reach. */
+const PAGE_SCENARIOS: Array<{
+  name: string;
+  url: string;
+  signals: PageSignals;
+  expect: "warn" | "high" | "clean";
+}> = [
+  {
+    name: "account-locked pretext + password form (docs/test-pages/backend-trigger.html)",
+    url: "http://127.0.0.1:5500/docs/test-pages/backend-trigger.html",
+    signals: page({ ...LOGIN, urgencyLanguageCount: 5, accountThreatPatterns: 4 }),
+    expect: "high",
+  },
+  {
+    name: "account-suspended pretext on an unknown HTTPS domain",
+    url: "https://account-review-center.example/signin",
+    signals: page({ ...LOGIN, accountThreatPatterns: 2 }),
+    expect: "high",
+  },
+  {
+    name: "prize + urgency + card form",
+    url: "https://claim-now.example/winner",
+    signals: page({
+      hasPaymentForm: true,
+      sensitiveKinds: ["card"],
+      giveawayPatterns: 2,
+      urgencyLanguageCount: 2,
+    }),
+    expect: "high",
+  },
+  {
+    name: "prize + password form without corroboration",
+    url: "https://contest-portal.example/login",
+    signals: page({ ...LOGIN, giveawayPatterns: 1 }),
+    expect: "warn",
+  },
+  {
+    name: "shop sale urgency + checkout on an unknown store",
+    url: "https://small-store.example/checkout",
+    signals: page({ hasPaymentForm: true, sensitiveKinds: ["card"], urgencyLanguageCount: 3 }),
+    expect: "clean",
+  },
+  {
+    name: "ordinary login on an unknown SaaS",
+    url: "https://app.tinysaas.example/login",
+    signals: page({ ...LOGIN }),
+    expect: "clean",
+  },
+  {
+    name: "established site login with urgency copy",
+    url: "https://chatgpt.com/auth/login",
+    signals: page({ ...LOGIN, urgencyLanguageCount: 2, accountThreatPatterns: 1 }),
+    expect: "clean",
+  },
+  {
+    name: "card form over plain HTTP on a public site",
+    url: "http://cheap-deals.example/checkout",
+    signals: page({ hasPaymentForm: true, sensitiveKinds: ["card"] }),
+    expect: "high",
+  },
+  {
+    name: "login on a hyphen-stuffed punycode host",
+    url: "https://xn--secure-lgin-4ve.account-help-center-now.example/signin",
+    signals: page({ ...LOGIN }),
+    expect: "warn",
+  },
+  {
+    name: "card form over HTTP on a local dev server",
+    url: "http://localhost:3000/checkout",
+    signals: page({ hasPaymentForm: true, sensitiveKinds: ["card"] }),
+    expect: "clean",
+  },
+  {
+    name: "security article quoting a phishing pretext",
+    url: "https://news.example/blog/how-to-spot-account-locked-scams",
+    signals: page({ ...LOGIN, accountThreatPatterns: 3 }),
+    expect: "clean",
+  },
+];
+
+describe("detection accuracy (page scenarios)", () => {
+  it.each(PAGE_SCENARIOS)("$name", ({ url, signals, expect: expected }) => {
+    const result = scanOffline(url, signals);
+    const verdict = result?.verdict ?? "UNKNOWN";
+    const detail = `${verdict} score=${result?.score} [${result?.factorIds.join(", ")}]`;
+    if (expected === "high") {
+      expect(["HIGH_RISK", "DANGEROUS"], detail).toContain(verdict);
+      expect(result?.score ?? 100, detail).toBeLessThanOrEqual(49);
+    } else if (expected === "warn") {
+      expect(WARNING.has(verdict), detail).toBe(true);
+    } else {
+      expect(WARNING.has(verdict), detail).toBe(false);
+    }
+  });
+});

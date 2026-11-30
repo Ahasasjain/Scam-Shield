@@ -157,6 +157,24 @@ Changed page content ⇒ different hash ⇒ full rescan.
 - `emailCredentialForms` counts email/username-only sign-in steps (two-step phishing kits).
   It only matters through `findUnbackedBrandClaim`, which additionally requires a sign-in
   title for email-only pages so newsletter forms never qualify.
+- **Phishing pretexts are decisive on unverified sites.** `accountThreatPatterns` (content
+  script: "your account has been locked", "verify immediately", "act now to restore") is
+  separate from sales urgency. Credential form + account threat → `corr-credentials-account-threat`
+  → HIGH_RISK/DANGEROUS; password/payment form + prize copy → `corr-sensitive-giveaway`
+  (HIGH_RISK when corroborated by urgency/HTTP/odd TLD/new domain). Both are skipped on
+  official and popular domains (sites show their own users lock notices). With ≥2 distinct
+  pretext phrases only article paths (`isArticlePath`), not /docs or /help, stay exempt.
+- AI corroboration: a medium+ AI opinion (≥65%) that agrees with on-page deception around a
+  credential/payment form lifts the verdict to HIGH_RISK; any medium+ AI concern (≥50%) on a
+  page that collects secrets lifts it to at least SUSPICIOUS. Never on official/popular domains.
+- URL anomaly combos (`URL_ANOMALY_IDS`: odd TLD, punycode, hyphen overload, nested
+  subdomains, new domain, public HTTP) around a secrets form: 2 → SUSPICIOUS, 3+ → HIGH_RISK.
+  Card/UPI over HTTP on a public host → HIGH_RISK. Local/private hosts are excluded.
+- **Displayed score always matches the verdict** (`alignScoreWithVerdict`): DANGEROUS 0–29,
+  HIGH_RISK 30–49, SUSPICIOUS 50–69, LOW_RISK ≥70. "Suspicious" next to 77/100 was a bug.
+- UI: AI indicators appear only in the AI card (not in "Why"), low-severity findings are
+  folded, the AI site summary replaces (never duplicates) the rule-based description, and
+  coverage/breakdown/site info live under one collapsed "What was checked".
 
 ## Page profile and brand-claim detection
 

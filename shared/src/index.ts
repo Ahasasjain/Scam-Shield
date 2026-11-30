@@ -47,6 +47,7 @@ export const pageSignalsSchema = z.object({
   giveawayPatterns: z.number().int().nonnegative(),
   fakeSecurityWarnings: z.number().int().nonnegative(),
   fakeVerificationPatterns: z.number().int().nonnegative().optional(),
+  accountThreatPatterns: z.number().int().nonnegative().optional(),
   externalScriptOrigins: z.array(z.string()).max(50),
   formActions: z
     .array(

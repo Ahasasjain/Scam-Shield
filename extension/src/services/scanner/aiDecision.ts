@@ -26,6 +26,7 @@ const AI_TRIGGER_IDS = new Map<string, string>([
   ["page-banking-credentials", "banking credential request"],
   ["page-fake-verification", "fake KYC or refund verification"],
   ["page-fake-warnings", "fake security warning"],
+  ["page-account-threat-language", "account-threat pretext"],
   ["page-brand-claim-mismatch", "page claims a brand the domain does not own"],
   ["page-giveaway-patterns", "giveaway or prize scam pattern"],
   ["corr-impersonation-credentials", "impersonation with credential collection"],

@@ -103,6 +103,8 @@ export interface CollectedPageSignals {
   fakeSecurityWarnings: number;
   /** §6: fake KYC / refund / verification-pressure language. */
   fakeVerificationPatterns: number;
+  /** "Your account has been locked — verify now" pretexts. */
+  accountThreatPatterns: number;
   externalScriptOrigins: string[];
   formActions: FormActionSignal[];
   /** §3: union of sensitive categories present anywhere on the page. */
@@ -836,10 +838,25 @@ const URGENCY_PATTERNS = [
 const GIVEAWAY_PATTERNS = [
   /you\s+(have\s+)?won/i,
   /congratulations[!,]?\s+you/i,
-  /claim\s+your\s+(prize|reward)/i,
+  /claim\s+your\s+(free\s+)?(prize|reward|gift|bonus)/i,
   /free\s+(iphone|gift\s+card|money)/i,
   /lottery\s+winner/i,
   /\$\d+(,\d{3})*\s+(prize|reward|cash)/i,
+];
+
+/**
+ * The classic phishing pretext: the user's account is in trouble and must be
+ * "verified" now. Unlike sales urgency ("limited time"), legitimate sign-in
+ * pages do not threaten the visitor's account in their own copy.
+ */
+const ACCOUNT_THREAT_PATTERNS = [
+  /your\s+account\s+(has\s+been|is|was|will\s+be)\s+(temporarily\s+)?(locked|suspended|disabled|restricted|deactivated|compromised|limited|blocked|on\s+hold)/i,
+  /(unusual|suspicious)\s+(sign[\s-]?in|login|activity)\s+(was\s+|has\s+been\s+)?detected/i,
+  /verify\s+your\s+(account|identity)\s+(immediately|now|within|today)/i,
+  /immediate\s+action\s+(is\s+)?required/i,
+  /restore\s+(full\s+)?access\s+to\s+your\s+account|act\s+now\s+to\s+restore/i,
+  /fail(ure)?\s+to\s+(verify|comply|confirm)\s+(will|may)\s+result/i,
+  /within\s+(12|24|48|72)\s+hours?[^.]{0,60}(suspend|lock|clos|terminat|delet|disabl)/i,
 ];
 
 const FAKE_WARNING_PATTERNS = [
@@ -1162,6 +1179,7 @@ function collectSignals(bodyText: string): CollectedPageSignals {
     giveawayPatterns: countMatches(bodyText, GIVEAWAY_PATTERNS),
     fakeSecurityWarnings: countMatches(bodyText, FAKE_WARNING_PATTERNS),
     fakeVerificationPatterns: countMatches(bodyText, FAKE_VERIFICATION_PATTERNS),
+    accountThreatPatterns: countMatches(bodyText, ACCOUNT_THREAT_PATTERNS),
     externalScriptOrigins,
     formActions,
     sensitiveKinds: pageKinds,

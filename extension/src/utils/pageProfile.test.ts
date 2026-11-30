@@ -296,6 +296,31 @@ describe("AI verdict escalation", () => {
     ).toBe("LOW_RISK");
   });
 
+  it("cautions on a tentative AI concern only when the page collects secrets", () => {
+    const tentative = { riskLevel: "medium", confidence: 55 };
+    expect(
+      deriveVerdict({ ...base, factorIds: ["page-login-form"], ai: tentative }),
+    ).toBe("SUSPICIOUS");
+    expect(deriveVerdict({ ...base, ai: tentative })).toBe("LOW_RISK");
+    expect(
+      deriveVerdict({
+        ...base,
+        factorIds: ["page-login-form"],
+        ai: { riskLevel: "medium", confidence: 40 },
+      }),
+    ).toBe("LOW_RISK");
+  });
+
+  it("lifts to HIGH_RISK when the AI agrees with on-page pressure around a form", () => {
+    expect(
+      deriveVerdict({
+        ...base,
+        factorIds: ["page-login-form", "page-urgency-language"],
+        ai: { riskLevel: "medium", confidence: 70 },
+      }),
+    ).toBe("HIGH_RISK");
+  });
+
   it("never escalates a verified brand domain or lowers a verdict", () => {
     expect(
       deriveVerdict({

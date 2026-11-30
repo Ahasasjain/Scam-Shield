@@ -1,6 +1,7 @@
 import type { RiskVerdict } from "@shared/index";
 import { runRuleEngine } from "@/services/scanner";
 import {
+  alignScoreWithVerdict,
   deriveVerdict,
   evaluateCorrelations,
 } from "@/services/scanner/correlationEngine";
@@ -34,19 +35,17 @@ export function scanOffline(
     ...(pageSignals ? { pageSignals } : {}),
   };
   const { factors } = runRuleEngine(context);
-  const correlations = evaluateCorrelations(factors, { domainIdentity, url });
-  const { score } = calculateScore(factors, [], { domainIdentity, url });
+  const popularDomain = isPopularDomain(domainIdentity.registrableDomain);
+  const correlations = evaluateCorrelations(factors, { domainIdentity, url, popularDomain });
+  const { score } = calculateScore(factors, [], { domainIdentity, url, popularDomain });
   const factorIds = [...factors, ...correlations].map((f) => f.id);
-  return {
-    verdict: deriveVerdict({
-      score,
-      domainIdentity,
-      pageAnalyzed: pageSignals !== undefined,
-      factorIds,
-      url,
-      popularDomain: isPopularDomain(domainIdentity.registrableDomain),
-    }),
+  const verdict = deriveVerdict({
     score,
+    domainIdentity,
+    pageAnalyzed: pageSignals !== undefined,
     factorIds,
-  };
+    url,
+    popularDomain,
+  });
+  return { verdict, score: alignScoreWithVerdict(score, verdict), factorIds };
 }

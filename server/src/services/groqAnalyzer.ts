@@ -236,6 +236,7 @@ function sanitizeContext(context: ScanContext): Record<string, unknown> {
             .slice(0, 50),
           sensitiveKinds: pageSignals.sensitiveKinds?.slice(0, 10),
           fakeVerificationPatterns: pageSignals.fakeVerificationPatterns,
+          accountThreatPatterns: pageSignals.accountThreatPatterns,
           suspiciousDownloadCount: pageSignals.suspiciousDownloadCount,
           formActions: pageSignals.formActions?.slice(0, 20).map((action) => ({
             actionOrigin: action.actionOrigin

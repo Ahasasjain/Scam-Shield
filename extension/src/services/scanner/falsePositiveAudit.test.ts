@@ -277,7 +277,9 @@ describe("legitimate page structure (no verdict warning)", () => {
     expectNoWarning(verdict);
   });
 
-  it("does not warn on an ordinary contest page on an unrecognised shop", () => {
+  // Product decision (2026-12): prize copy + pressure + a password form on an
+  // unverified domain is the classic giveaway-phishing shape and must warn.
+  it("warns on a prize page that asks for a password under time pressure", () => {
     const url = "https://contests.example.com/win-a-hamper";
     const page = signals({
       hasLoginForm: true,
@@ -286,6 +288,13 @@ describe("legitimate page structure (no verdict warning)", () => {
       giveawayPatterns: 2,
       formActions: [sameOriginForm(url, true)],
     });
+    const { verdict } = verdictFor(url, page);
+    expect(["HIGH_RISK", "DANGEROUS"]).toContain(verdict);
+  });
+
+  it("does not warn on a contest page that collects no password or payment", () => {
+    const url = "https://contests.example.com/win-a-hamper";
+    const page = signals({ urgencyLanguageCount: 2, giveawayPatterns: 2 });
     const { verdict } = verdictFor(url, page);
     expectNoWarning(verdict);
   });
