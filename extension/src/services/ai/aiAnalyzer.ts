@@ -35,8 +35,9 @@ export class AIRequestError extends Error {
   }
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000;
-const MAX_RETRIES = 2;
+// Matches the server's Groq timeout; one retry keeps a manual scan under ~45 s worst case.
+const DEFAULT_TIMEOUT_MS = 20_000;
+const MAX_RETRIES = 1;
 
 interface HttpAIAnalyzerOptions {
   baseUrl: string;

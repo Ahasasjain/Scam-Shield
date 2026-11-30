@@ -14,6 +14,34 @@ const SETTINGS_KEY = "settings";
 const SETTINGS_VERSION_KEY = "settingsVersion";
 const HISTORY_KEY = "scanHistory";
 const AI_BASE_URL_KEY = "aiBaseUrl";
+const TRUSTED_SITES_KEY = "trustedSites";
+const TRUSTED_SITES_LIMIT = 200;
+const AI_USAGE_KEY = "aiUsage";
+
+/** User-initiated AI reviews allowed per local calendar day on this install. */
+export const DAILY_USER_AI_LIMIT = 50;
+
+function localDay(now = new Date()): string {
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Reserves one AI review from today's budget. Returns false once the limit is
+ * reached. This is a cost guard for the button, not a security boundary — the
+ * server enforces its own per-IP limits.
+ */
+export async function consumeAiQuota(limit = DAILY_USER_AI_LIMIT): Promise<boolean> {
+  const today = localDay();
+  const result = await storage().get(AI_USAGE_KEY);
+  const stored = result[AI_USAGE_KEY] as { day?: unknown; count?: unknown } | undefined;
+  const count =
+    stored && stored.day === today && isFiniteNumber(stored.count) ? stored.count : 0;
+  if (count >= limit) return false;
+  await storage().set({ [AI_USAGE_KEY]: { day: today, count: count + 1 } });
+  return true;
+}
 
 /**
  * Bump when DEFAULT_SETTINGS semantics change. v2 introduced autoScan=true;
@@ -113,6 +141,28 @@ export async function addHistoryEntry(entry: HistoryEntry): Promise<void> {
 
 export async function clearHistory(): Promise<void> {
   await storage().set({ [HISTORY_KEY]: [] });
+}
+
+/** Registrable domains the user has explicitly chosen to trust. */
+export async function getTrustedSites(): Promise<string[]> {
+  const result = await storage().get(TRUSTED_SITES_KEY);
+  const stored = result[TRUSTED_SITES_KEY];
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(
+    (entry): entry is string => isBoundedString(entry, 253) && entry.length > 0,
+  );
+}
+
+export async function setSiteTrusted(
+  domain: string,
+  trusted: boolean,
+): Promise<string[]> {
+  const key = domain.trim().toLowerCase();
+  const current = (await getTrustedSites()).filter((entry) => entry !== key);
+  const next =
+    trusted && key ? [key, ...current].slice(0, TRUSTED_SITES_LIMIT) : current;
+  await storage().set({ [TRUSTED_SITES_KEY]: next });
+  return next;
 }
 
 /**

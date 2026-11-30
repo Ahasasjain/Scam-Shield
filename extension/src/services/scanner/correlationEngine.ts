@@ -109,8 +109,7 @@ export function evaluateCorrelations(
     ids.has("page-otp-collection") ||
     ids.has("page-banking-credentials");
   const hasCredentialForm = hasSensitiveCollection;
-  const hasPaymentForm =
-    ids.has("page-payment-form") || ids.has("page-upi-collection");
+  const hasPaymentForm = ids.has("page-payment-form") || ids.has("page-upi-collection");
   const hasUrgency = ids.has("page-urgency-language");
   const hasFakeWarning = ids.has("page-fake-warnings");
 
@@ -191,8 +190,7 @@ export function evaluateCorrelations(
     ids.has("url-punycode") ||
     ids.has("url-ip-host") ||
     ids.has("domain-newly-registered");
-  const hasDeceptivePressure =
-    hasFakeWarning || (hasUrgency && hasUrlCorroboration);
+  const hasDeceptivePressure = hasFakeWarning || (hasUrgency && hasUrlCorroboration);
 
   // Long and percent-encoded URLs are routine on course pages, search
   // results, and checkout return flows. Require at least one genuinely
@@ -280,9 +278,7 @@ export function evaluateCorrelations(
   // fake verification/refund language is what separates the scam pattern from
   // a normal UPI payment page.
   const upiScam =
-    ids.has("page-fake-verification") &&
-    hasPaymentForm &&
-    isUnrelatedOrWorse;
+    ids.has("page-fake-verification") && hasPaymentForm && isUnrelatedOrWorse;
   if (upiScam) {
     bonuses.push({
       id: "corr-upi-refund-scam",
@@ -314,6 +310,8 @@ export interface VerdictInput {
   url?: string;
   /** AI opinion, if the analyst ran. Can only raise caution, never lower it. */
   ai?: { riskLevel: string; confidence: number };
+  /** Registrable domain is in the bundled top-sites list (utils/popularSites). */
+  popularDomain?: boolean;
 }
 
 /** AI confidence (0-100) required before its opinion alone raises the verdict. */
@@ -331,7 +329,10 @@ export function deriveVerdict(input: VerdictInput): RiskVerdict {
   const ai = input.ai;
   if (!ai || !LOW_VERDICTS.has(verdict)) return verdict;
   const relationship = input.domainIdentity?.relationship;
-  if (relationship === "official" || relationship === "trusted-subdomain") return verdict;
+  if (relationship === "official" || relationship === "trusted-subdomain")
+    return verdict;
+  // Model hallucination on an established site would be a high-visibility false alarm.
+  if (input.popularDomain) return verdict;
   const aiAlarmed =
     (ai.riskLevel === "high" || ai.riskLevel === "critical") &&
     ai.confidence >= AI_ESCALATION_MIN_CONFIDENCE;
@@ -352,6 +353,7 @@ function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
   const ids = new Set(factorIds ?? []);
   const relationship = domainIdentity?.relationship;
   const official = relationship === "official" || relationship === "trusted-subdomain";
+  const established = official || input.popularDomain === true;
 
   // Evidence-based escalations independent of arithmetic score.
   if (ids.has("page-cross-origin-credentials")) {
@@ -388,7 +390,7 @@ function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
   // form is normal on its own — the combination is not. Official domains are
   // exempt: spotify.link and similar legitimate short domains use suffixes
   // that also appear on abuse lists.
-  if (!official && ids.has("url-suspicious-tld") && collectsSensitiveData) {
+  if (!established && ids.has("url-suspicious-tld") && collectsSensitiveData) {
     return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
   }
 
@@ -457,10 +459,7 @@ function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
   // login portal. Escalate only when the TLD is itself high-abuse; cross-origin
   // credentials and fake warnings already escalate earlier through their own
   // deterministic rules.
-  if (
-    ids.has("url-brand-on-unlisted-tld") &&
-    ids.has("url-suspicious-tld")
-  ) {
+  if (ids.has("url-brand-on-unlisted-tld") && ids.has("url-suspicious-tld")) {
     return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
   }
 
@@ -471,11 +470,12 @@ function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
     return score <= 49 ? "HIGH_RISK" : "SUSPICIOUS";
   }
 
-  if (ids.has("url-explicit-phishing-name")) return "SUSPICIOUS";
+  if (ids.has("url-explicit-phishing-name") && !established) return "SUSPICIOUS";
 
   // Generic phishing pattern: unknown domain + credentials + pressure signals
   // (correlation bonuses present) → at least suspicious even at high scores.
   const genericPhishing =
+    !established &&
     (ids.has("corr-unknown-credentials-pressure") ||
       ids.has("corr-weak-url-credentials")) &&
     (ids.has("page-login-form") || ids.has("page-payment-form"));
@@ -489,10 +489,8 @@ function deriveEvidenceVerdict(input: VerdictInput): RiskVerdict {
   // sign-in, Google search, YouTube playlists) and legitimately contain login
   // forms and billing fields. Requiring substantive evidence here is what
   // keeps spec §21 rule 8 (minimise false positives) honest.
-  const hasSubstantiveEvidence = [...ids].some((id) =>
-    SUBSTANTIVE_FACTOR_IDS.has(id),
-  );
-  if (official && !hasSubstantiveEvidence && score < OFFICIAL_CLEAN_SCORE) {
+  const hasSubstantiveEvidence = [...ids].some((id) => SUBSTANTIVE_FACTOR_IDS.has(id));
+  if (established && !hasSubstantiveEvidence && score < OFFICIAL_CLEAN_SCORE) {
     // Structural noise on an allowlisted domain: real, but never enough on its
     // own. Falls back to LOW_RISK (or UNKNOWN when the page was not analysed)
     // instead of being allowed into the SUSPICIOUS band.

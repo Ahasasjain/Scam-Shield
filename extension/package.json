@@ -1,6 +1,6 @@
 {
   "name": "@scamshield/extension",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,8 @@
     "lint": "eslint src --max-warnings 0",
     "test": "vitest run",
     "test:watch": "vitest",
+    "eval": "vitest run --config vitest.eval.config.ts",
+    "update:popular-sites": "node scripts/update-popular-sites.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {

@@ -64,7 +64,10 @@ export function PageOverview({ page }: { page: PageOverviewData }) {
       )}
 
       {page.asksFor.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Information requested">
+        <div
+          className="mt-2.5 flex flex-wrap gap-1.5"
+          aria-label="Information requested"
+        >
           {page.asksFor.map((item) => (
             <span
               key={item}

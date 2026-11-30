@@ -50,9 +50,49 @@ function claim(url: string, p: PageProfile, signals: ProfileSignals = LOGIN) {
 }
 
 describe("findUnbackedBrandClaim", () => {
+  const EMAIL_STEP: ProfileSignals = {
+    hasLoginForm: false,
+    hasPaymentForm: false,
+    emailCredentialForms: 1,
+  };
+
+  it("flags an email-first sign-in step titled as a brand", () => {
+    expect(
+      claim(
+        "https://docs-portal.example/start",
+        profile({ title: "Sign in to your Microsoft account" }),
+        EMAIL_STEP,
+      ),
+    ).toBe("microsoft");
+  });
+
+  it("does not flag a brand-named newsletter that only asks for an email", () => {
+    expect(
+      claim(
+        "https://newsletter.example/",
+        profile({ title: "Microsoft news digest" }),
+        EMAIL_STEP,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("never flags an established (top-list) domain", () => {
+    expect(
+      findUnbackedBrandClaim({
+        url: "https://popular.example/login",
+        profile: profile({ title: "Log in with Google" }),
+        signals: LOGIN,
+        domainIdentity: classifyDomain("popular.example", "/login"),
+        popularDomain: true,
+      }),
+    ).toBeUndefined();
+  });
   it("flags a PayPal-titled login page on an unrelated domain", () => {
     expect(
-      claim("https://secure-check.example/signin", profile({ title: "PayPal: Log in to your account" })),
+      claim(
+        "https://secure-check.example/signin",
+        profile({ title: "PayPal: Log in to your account" }),
+      ),
     ).toBe("paypal");
   });
 
@@ -80,7 +120,11 @@ describe("findUnbackedBrandClaim", () => {
         "https://shop.example/checkout",
         profile({
           title: "Checkout",
-          resourceHosts: ["www.paypalobjects.com", "appleid.cdn-apple.com", "alcdn.msauth.net"],
+          resourceHosts: [
+            "www.paypalobjects.com",
+            "appleid.cdn-apple.com",
+            "alcdn.msauth.net",
+          ],
         }),
       ),
     ).toBeUndefined();
@@ -88,13 +132,20 @@ describe("findUnbackedBrandClaim", () => {
 
   it("does not flag the genuine brand domain", () => {
     expect(
-      claim("https://www.paypal.com/signin", profile({ title: "PayPal: Log in to your account" })),
+      claim(
+        "https://www.paypal.com/signin",
+        profile({ title: "PayPal: Log in to your account" }),
+      ),
     ).toBeUndefined();
   });
 
   it("does not flag pages without credential collection", () => {
     expect(
-      claim("https://news.example/paypal-earnings", profile({ title: "PayPal earnings beat" }), PLAIN),
+      claim(
+        "https://news.example/paypal-earnings",
+        profile({ title: "PayPal earnings beat" }),
+        PLAIN,
+      ),
     ).toBeUndefined();
   });
 
@@ -108,14 +159,26 @@ describe("findUnbackedBrandClaim", () => {
   });
 
   it("does not flag generic-word brands or self-hosted GitHub/Outlook", () => {
-    expect(claim("https://orchard.example/login", profile({ title: "Apple orchard login" }))).toBeUndefined();
-    expect(claim("https://git.corp.example/login", profile({ title: "Sign in to GitHub · GitHub" }))).toBeUndefined();
-    expect(claim("https://mail.corp.example/owa/", profile({ title: "Outlook" }))).toBeUndefined();
+    expect(
+      claim("https://orchard.example/login", profile({ title: "Apple orchard login" })),
+    ).toBeUndefined();
+    expect(
+      claim(
+        "https://git.corp.example/login",
+        profile({ title: "Sign in to GitHub · GitHub" }),
+      ),
+    ).toBeUndefined();
+    expect(
+      claim("https://mail.corp.example/owa/", profile({ title: "Outlook" })),
+    ).toBeUndefined();
   });
 
   it("does not flag editorial paths", () => {
     expect(
-      claim("https://blog.example/blog/how-to-spot-paypal-phishing", profile({ title: "PayPal phishing guide" })),
+      claim(
+        "https://blog.example/blog/how-to-spot-paypal-phishing",
+        profile({ title: "PayPal phishing guide" }),
+      ),
     ).toBeUndefined();
   });
 
@@ -149,9 +212,9 @@ describe("findUnbackedBrandClaim", () => {
     });
     const ids = factors.map((f) => f.id);
     expect(ids).toContain("page-brand-claim-mismatch");
-    expect(
-      deriveVerdict({ score: 75, pageAnalyzed: true, factorIds: ids, url }),
-    ).toBe("SUSPICIOUS");
+    expect(deriveVerdict({ score: 75, pageAnalyzed: true, factorIds: ids, url })).toBe(
+      "SUSPICIOUS",
+    );
   });
 });
 
@@ -162,18 +225,24 @@ describe("classifyPage", () => {
 
   it("uses structured data and og:type", () => {
     expect(
-      classifyPage("https://a.example/p/1", profile({ structuredTypes: ["Product"] }), PLAIN),
+      classifyPage(
+        "https://a.example/p/1",
+        profile({ structuredTypes: ["Product"] }),
+        PLAIN,
+      ),
     ).toBe("product");
-    expect(classifyPage("https://a.example/x", profile({ ogType: "article" }), PLAIN)).toBe(
-      "article",
-    );
+    expect(
+      classifyPage("https://a.example/x", profile({ ogType: "article" }), PLAIN),
+    ).toBe("article");
     expect(
       classifyPage("https://a.example/w", profile({ ogType: "video.other" }), PLAIN),
     ).toBe("video");
   });
 
   it("recognises search, docs, and homepages", () => {
-    expect(classifyPage("https://a.example/search?q=x", profile(), PLAIN)).toBe("search");
+    expect(classifyPage("https://a.example/search?q=x", profile(), PLAIN)).toBe(
+      "search",
+    );
     expect(classifyPage("https://docs.a.example/start", profile(), PLAIN)).toBe(
       "documentation",
     );
@@ -208,7 +277,12 @@ describe("buildPageContext", () => {
 });
 
 describe("AI verdict escalation", () => {
-  const base = { score: 95, pageAnalyzed: true, factorIds: [], url: "https://a.example.com/" };
+  const base = {
+    score: 95,
+    pageAnalyzed: true,
+    factorIds: [],
+    url: "https://a.example.com/",
+  };
 
   it("lifts a clean verdict to SUSPICIOUS only on a confident high-risk opinion", () => {
     expect(deriveVerdict({ ...base, ai: { riskLevel: "high", confidence: 85 } })).toBe(
@@ -217,9 +291,9 @@ describe("AI verdict escalation", () => {
     expect(deriveVerdict({ ...base, ai: { riskLevel: "high", confidence: 60 } })).toBe(
       "LOW_RISK",
     );
-    expect(deriveVerdict({ ...base, ai: { riskLevel: "medium", confidence: 95 } })).toBe(
-      "LOW_RISK",
-    );
+    expect(
+      deriveVerdict({ ...base, ai: { riskLevel: "medium", confidence: 95 } }),
+    ).toBe("LOW_RISK");
   });
 
   it("never escalates a verified brand domain or lowers a verdict", () => {
@@ -262,7 +336,8 @@ describe("describePage", () => {
       signals: PLAIN,
       domainIdentity: classifyDomain("smallbakery.example"),
     });
-    expect(overview.identity).toContain("not a warning by itself");
+    expect(overview.identity).toBeUndefined();
+    expect(overview.summary).not.toMatch(/list|recognis/i);
     expect(overview.description).toBe("Fresh bread daily");
     expect(overview.summary).toContain("does not ask for passwords");
   });

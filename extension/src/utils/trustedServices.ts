@@ -1,4 +1,5 @@
 import { getRegistrableDomain } from "@/utils/domainIdentity";
+import { isPopularDomain } from "@/utils/popularSites";
 
 /**
  * Destinations that legitimately receive credentials or payment data from a
@@ -136,6 +137,8 @@ export function isOffDomainFormAction(
   if (!pageDomain || !actionDomain) {
     return actionHostname !== pageHostname.toLowerCase();
   }
+  // Established sites post logins across their own domains (x.com -> twitter.com).
+  if (isPopularDomain(pageDomain) && isPopularDomain(actionDomain)) return false;
   return actionDomain !== pageDomain;
 }
 
@@ -150,9 +153,7 @@ export interface SensitiveActionLike {
  * an explicitly known destination. A form containing both a password and card
  * fields does not become safe just because one of the destinations is known.
  */
-export function isTrustedSensitiveDestination(
-  form: SensitiveActionLike,
-): boolean {
+export function isTrustedSensitiveDestination(form: SensitiveActionLike): boolean {
   const passwordSafe =
     !form.containsPassword || isTrustedAuthDestination(form.actionOrigin);
   const paymentSafe =

@@ -261,7 +261,12 @@ describe("content script injection safety (spec §31)", () => {
 
     const response = deliver(harness, { type: "COLLECT_PAGE_SIGNALS" }) as {
       ok: boolean;
-      profile: { title: string; description: string; siteName: string; heading: string };
+      profile: {
+        title: string;
+        description: string;
+        siteName: string;
+        heading: string;
+      };
     };
 
     expect(response.ok).toBe(true);
@@ -269,6 +274,26 @@ describe("content script injection safety (spec §31)", () => {
     expect(response.profile.description).toBe("Fresh bread daily");
     expect(response.profile.siteName).toBe("Small Bakery");
     expect(response.profile.heading).toBe("Welcome");
+  });
+
+  it("counts an email-first sign-in step but not a newsletter form", () => {
+    const harness = createHarness();
+    inject(harness, 1);
+    const collect = () =>
+      (
+        deliver(harness, { type: "COLLECT_PAGE_SIGNALS" }) as {
+          signals: { emailCredentialForms: number; hasLoginForm: boolean };
+        }
+      ).signals;
+
+    document.body.innerHTML =
+      '<form><label>Email, phone, or Skype</label><input type="email" name="loginfmt"><button type="submit">Next</button></form>';
+    expect(collect().emailCredentialForms).toBe(1);
+    expect(collect().hasLoginForm).toBe(false);
+
+    document.body.innerHTML =
+      '<form><p>Subscribe to our newsletter</p><input type="email" name="email"><button>Subscribe</button></form>';
+    expect(collect().emailCredentialForms).toBe(0);
   });
 
   it("does not stack duplicate message listeners on re-injection", () => {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   aiAnalysisResultSchema,
   type AiAnalysisResult,
@@ -9,6 +10,9 @@ import { z } from "zod";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_TIMEOUT_MS = 20_000;
+/** Identical sanitized input gets the cached answer: popular pages cost one Groq call, not one per user. */
+const RESULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const RESULT_CACHE_MAX = 2_000;
 
 const groqIndicatorSchema = z.object({
   id: z.string().min(1).max(64),
@@ -82,6 +86,10 @@ export class GroqAnalyzer {
   private readonly model: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly resultCache = new Map<
+    string,
+    { result: AiAnalysisResult; expiresAt: number }
+  >();
 
   constructor(config: GroqAnalyzerConfig) {
     this.apiKey = config.apiKey.trim();
@@ -91,6 +99,30 @@ export class GroqAnalyzer {
   }
 
   async analyze(context: ScanContext): Promise<AiAnalysisResult> {
+    const sanitized = sanitizeContext(context);
+    const cacheKey = createHash("sha256")
+      .update(`${this.model}\n${JSON.stringify(sanitized)}`)
+      .digest("hex");
+    const cached = this.resultCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.result;
+    if (cached) this.resultCache.delete(cacheKey);
+
+    const result = await this.analyzeUncached(sanitized);
+    this.resultCache.set(cacheKey, {
+      result,
+      expiresAt: Date.now() + RESULT_CACHE_TTL_MS,
+    });
+    while (this.resultCache.size > RESULT_CACHE_MAX) {
+      const oldest = this.resultCache.keys().next();
+      if (oldest.done) break;
+      this.resultCache.delete(oldest.value);
+    }
+    return result;
+  }
+
+  private async analyzeUncached(
+    sanitized: Record<string, unknown>,
+  ): Promise<AiAnalysisResult> {
     if (!this.apiKey) {
       throw new ApiError(
         503,
@@ -117,7 +149,7 @@ export class GroqAnalyzer {
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: JSON.stringify(sanitizeContext(context)) },
+            { role: "user", content: JSON.stringify(sanitized) },
           ],
         }),
         signal: controller.signal,
@@ -341,7 +373,8 @@ function redactSegment(segment: string): string {
   // A segment whose NAME hints at sensitive content gets its value hidden.
   const lower = segment.toLowerCase();
   const sensitive = SENSITIVE_PATH_HINTS.some(
-    (hint) => lower === hint || lower.startsWith(`${hint}-`) || lower.endsWith(`-${hint}`),
+    (hint) =>
+      lower === hint || lower.startsWith(`${hint}-`) || lower.endsWith(`-${hint}`),
   );
   return sensitive ? "[redacted]" : segment;
 }

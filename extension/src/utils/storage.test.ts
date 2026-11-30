@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   addHistoryEntry,
   clearHistory,
+  consumeAiQuota,
   getHistory,
   getSettings,
+  getTrustedSites,
   resetSettings,
   saveSettings,
+  setSiteTrusted,
 } from "@/utils/storage";
 import { mockChrome } from "../../tests/mocks/chrome";
 
@@ -13,6 +16,21 @@ describe("storage utils", () => {
   beforeEach(() => {
     mockChrome.storage.local.get.mockClear();
     mockChrome.storage.local.set.mockClear();
+  });
+
+  it("enforces the daily AI quota", async () => {
+    await mockChrome.storage.local.set({ aiUsage: undefined });
+    expect(await consumeAiQuota(2)).toBe(true);
+    expect(await consumeAiQuota(2)).toBe(true);
+    expect(await consumeAiQuota(2)).toBe(false);
+  });
+
+  it("adds, de-duplicates and removes trusted sites", async () => {
+    await setSiteTrusted("Example.com", true);
+    await setSiteTrusted("example.com", true);
+    expect(await getTrustedSites()).toEqual(["example.com"]);
+    await setSiteTrusted("example.com", false);
+    expect(await getTrustedSites()).toEqual([]);
   });
 
   it("returns default settings when nothing stored", async () => {

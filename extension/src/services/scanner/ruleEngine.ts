@@ -48,6 +48,7 @@ export interface ScanContext {
     crossOriginSensitiveForms?: number;
     offDomainSensitiveForms?: number;
     suspiciousDownloadCount?: number;
+    emailCredentialForms?: number;
   };
   redirectSignals?: {
     chainLength: number;

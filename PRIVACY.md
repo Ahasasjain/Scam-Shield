@@ -42,12 +42,12 @@ URLs can contain sensitive information depending on the website. ScamShield proc
 
 ## Where data is sent
 
-| Recipient | Data | Purpose |
-|---|---|---|
-| **ScamShield backend** (hosted on Render) | Page URL, hostname, registrable domain, URL structure, page signals, redirect metadata, domain-age data, and (for AI review) the redacted page description and text excerpt | Run threat lookup and AI analysis |
-| **Google Safe Browsing** | Page URL | Check the URL against Google's threat lists |
-| **Groq** | Sanitized URL, URL structure, aggregate page signals, redirect metadata, domain metadata, and the redacted page description and text excerpt | Describe the site and look for scam indicators |
-| **RDAP.org** | Registrable domain | Look up domain registration age and registrar |
+| Recipient                                 | Data                                                                                                                                                                        | Purpose                                        |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| **ScamShield backend** (hosted on Render) | Page URL, hostname, registrable domain, URL structure, page signals, redirect metadata, domain-age data, and (for AI review) the redacted page description and text excerpt | Run threat lookup and AI analysis              |
+| **Google Safe Browsing**                  | Page URL                                                                                                                                                                    | Check the URL against Google's threat lists    |
+| **Groq**                                  | Sanitized URL, URL structure, aggregate page signals, redirect metadata, domain metadata, and the redacted page description and text excerpt                                | Describe the site and look for scam indicators |
+| **RDAP.org**                              | Registrable domain                                                                                                                                                          | Look up domain registration age and registrar  |
 
 The backend downloads public threat feeds (including OpenPhish) but does not send your URL to those feeds. ScamShield contains no analytics, advertising, or third-party tracking SDKs.
 

@@ -54,10 +54,7 @@ const CACHE_TTL_UNAVAILABLE_MS = 60 * 1000;
 /** Hard cap so a long-running process cannot leak memory via unique URLs. */
 const CACHE_MAX_ENTRIES = 5_000;
 
-const cache = new Map<
-  string,
-  { response: ThreatLookupResponse; expiresAt: number }
->();
+const cache = new Map<string, { response: ThreatLookupResponse; expiresAt: number }>();
 
 function getCached(key: string): ThreatLookupResponse | null {
   const entry = cache.get(key);

@@ -105,6 +105,7 @@ function brandInUserInfo(url: string): string | null {
 interface HostSafetySignals {
   hostname: string;
   isPrivateIpHost?: boolean;
+  isIpHost?: boolean;
 }
 
 function isLocalHostname(hostname: string): boolean {
@@ -127,10 +128,14 @@ function brandInSensitivePath(
   identity: DomainIdentity | null,
   hostSignals?: HostSafetySignals,
 ): string | null {
+  // A raw public IP has no brand relationship of its own, so its path is checked directly.
+  const publicIp =
+    hostSignals?.isIpHost === true && hostSignals.isPrivateIpHost !== true;
   if (
     !identity ||
-    identity.relationship !== "brand-in-path" ||
-    identity.detectedBrand === undefined ||
+    (!publicIp &&
+      (identity.relationship !== "brand-in-path" ||
+        identity.detectedBrand === undefined)) ||
     isEditorialPath(url) ||
     hostSignals?.isPrivateIpHost === true ||
     (hostSignals !== undefined && isLocalHostname(hostSignals.hostname))
@@ -144,9 +149,7 @@ function brandInSensitivePath(
       .filter((segment) => segment.length > 0)
       .map((segment) => normalizeConfusableText(segment));
     if (segments.length === 0) return null;
-    if (
-      segments.slice(0, 3).some((segment) => PATH_EDITORIAL_TOKEN.test(segment))
-    ) {
+    if (segments.slice(0, 3).some((segment) => PATH_EDITORIAL_TOKEN.test(segment))) {
       return null;
     }
 
@@ -159,8 +162,7 @@ function brandInSensitivePath(
     let brandDefinition: ReturnType<typeof findBrandByName> = null;
     for (let index = 0; index < brandLimit; index += 1) {
       const segment = segments[index] ?? "";
-      const definition =
-        findBrandByName(segment) ?? findCompoundBrandInLabel(segment);
+      const definition = findBrandByName(segment) ?? findCompoundBrandInLabel(segment);
       if (definition) {
         brandIndex = index;
         brandDefinition = definition;
@@ -172,9 +174,7 @@ function brandInSensitivePath(
     const brandAtStart = brandIndex === 0;
     const brandAfterAuth =
       brandIndex > 0 &&
-      segments
-        .slice(0, brandIndex)
-        .every((segment) => isCredentialSegment(segment));
+      segments.slice(0, brandIndex).every((segment) => isCredentialSegment(segment));
     if (!brandAtStart && !brandAfterAuth) return null;
 
     const brandSegment = segments[brandIndex] ?? "";
@@ -191,18 +191,13 @@ function brandInSensitivePath(
 
     const nextSegment = segments[brandIndex + 1];
     const followingSegment = segments[brandIndex + 2];
-    const brandAndKeywordInSameSegment =
-      CREDENTIAL_PATH_PATTERN.test(brandSegment);
+    const brandAndKeywordInSameSegment = CREDENTIAL_PATH_PATTERN.test(brandSegment);
     const followedByCredential =
       (nextSegment !== undefined && isCredentialSegment(nextSegment)) ||
       (followingSegment !== undefined && isCredentialSegment(followingSegment));
 
-    if (
-      brandAndKeywordInSameSegment ||
-      followedByCredential ||
-      brandAfterAuth
-    ) {
-      return identity.detectedBrand;
+    if (brandAndKeywordInSameSegment || followedByCredential || brandAfterAuth) {
+      return identity.detectedBrand ?? brandDefinition.id;
     }
     return null;
   } catch {
@@ -495,8 +490,7 @@ export const urlRules: DetectionRule[] = [
         id.relationship !== "brand-on-unlisted-tld";
       // Do not double-count the same path mention when the strong
       // brand + credential-path rule below already explains it.
-      const sensitivePath =
-        brandInSensitivePath(ctx.url, id, ctx.urlSignals) !== null;
+      const sensitivePath = brandInSensitivePath(ctx.url, id, ctx.urlSignals) !== null;
       return {
         matched: weaker && ctx.url.length > 40 && !sensitivePath,
         explanation: weaker
@@ -514,11 +508,7 @@ export const urlRules: DetectionRule[] = [
     points: 22,
     category: "url",
     evaluate: (ctx) => {
-      const brand = brandInSensitivePath(
-        ctx.url,
-        identityOf(ctx),
-        ctx.urlSignals,
-      );
+      const brand = brandInSensitivePath(ctx.url, identityOf(ctx), ctx.urlSignals);
       return {
         matched: brand !== null,
         explanation:

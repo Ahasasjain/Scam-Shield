@@ -68,8 +68,8 @@ export function PrivacyExplainer() {
 
       {!open && (
         <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-          ScamShield analyses the structure of a page, never what you type into
-          it. Full details below.
+          ScamShield analyses the structure of a page, never what you type into it. Full
+          details below.
         </p>
       )}
 
@@ -93,16 +93,15 @@ export function PrivacyExplainer() {
               What leaves your device
             </h3>
             <p>
-              The page URL and domain are sent to the ScamShield analysis
-              service for threat lookup whenever a fresh scan runs. When you
-              click Scan, or when local evidence matches the AI-trigger rules,
-              sanitised security metadata plus the page title, description,
-              heading and a short redacted text excerpt are sent to the same
-              service and forwarded to the AI provider. The text excerpt is
-              never sent for verified brand domains (such as your bank or
-              email provider). Query strings, URL fragments, and sensitive path
-              segments are redacted before AI analysis; the threat lookup uses
-              the URL itself.
+              The page URL and domain are sent to the ScamShield analysis service for
+              threat lookup whenever a fresh scan runs. When you click Scan, or when
+              local evidence matches the AI-trigger rules, sanitised security metadata
+              plus the page title, description, heading and a short redacted text
+              excerpt are sent to the same service and forwarded to the AI provider. The
+              text excerpt is never sent for verified brand domains (such as your bank
+              or email provider). Query strings, URL fragments, and sensitive path
+              segments are redacted before AI analysis; the threat lookup uses the URL
+              itself.
             </p>
           </section>
 
@@ -111,12 +110,11 @@ export function PrivacyExplainer() {
               When AI is used
             </h3>
             <p>
-              AI is a second opinion, not the detector. It runs when you
-              click Scan on a site that is not a verified brand domain, and
-              during automatic scans only when local evidence matches the
-              AI-trigger rules. It describes the site and can add warnings,
-              but it can never downgrade a confirmed threat-intelligence match
-              or a deterministic finding.
+              AI is a second opinion, not the detector. It runs when you click Scan on a
+              site that is not a verified brand domain, and during automatic scans only
+              when local evidence matches the AI-trigger rules. It describes the site
+              and can add warnings, but it can never downgrade a confirmed
+              threat-intelligence match or a deterministic finding.
             </p>
           </section>
 
@@ -136,10 +134,9 @@ export function PrivacyExplainer() {
               What is stored
             </h3>
             <p>
-              Settings and the last {50} scan results (address, timestamp,
-              verdict, score, and summary reasons) are kept in this browser
-              profile only. There is no analytics or third-party tracking, and
-              nothing is sold or shared.
+              Settings and the last {50} scan results (address, timestamp, verdict,
+              score, and summary reasons) are kept in this browser profile only. There
+              is no analytics or third-party tracking, and nothing is sold or shared.
             </p>
           </section>
         </div>

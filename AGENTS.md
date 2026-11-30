@@ -7,7 +7,9 @@ Chrome MV3 anti-phishing extension (`extension/`) + optional Node/Express AI bac
 
 ```bash
 pnpm install                 # pnpm@9.12.0 via corepack; .npmrc has engine-strict + save-exact
-pnpm -r test                 # 17 extension files / 410 tests (jsdom, ~70s) + 5 server files / 43 tests
+pnpm -r test                 # 20 extension files / ~1490 tests (jsdom, ~40s) + 5 server files / 52 tests
+pnpm --filter @scamshield/extension eval   # accuracy gate: eval/datasets/baseline.csv, 0 FP + recall floor
+pnpm --filter @scamshield/extension update:popular-sites   # refresh src/data/popularSites.generated.ts from Tranco
 pnpm -r lint                 # eslint --max-warnings 0
 pnpm -r typecheck            # tsc --noEmit  (all 3 packages pass)
 pnpm --filter @scamshield/extension dev    # vite build --watch (NOT a dev server)
@@ -42,12 +44,12 @@ that form rather than a truthiness check.
 
 `server/src/services/safeBrowsing.ts` returns **one of four explicit states and never `null`**:
 
-| Status | Meaning | `available` |
-|---|---|---|
-| `KNOWN_MALICIOUS` | provider confirmed a threat | `true` |
-| `NO_KNOWN_THREAT` | provider answered, listed nothing — NOT "safe" | `true` |
-| `LOOKUP_UNAVAILABLE` | error, timeout, rate limit, malformed, or unconfigured | `false` |
-| `UNKNOWN` | well-formed but unrecognised payload | `false` |
+| Status               | Meaning                                                | `available` |
+| -------------------- | ------------------------------------------------------ | ----------- |
+| `KNOWN_MALICIOUS`    | provider confirmed a threat                            | `true`      |
+| `NO_KNOWN_THREAT`    | provider answered, listed nothing — NOT "safe"         | `true`      |
+| `LOOKUP_UNAVAILABLE` | error, timeout, rate limit, malformed, or unconfigured | `false`     |
+| `UNKNOWN`            | well-formed but unrecognised payload                   | `false`     |
 
 This replaced a `null`-on-every-failure design where a 401, a 429, a timeout, and no
 API key were indistinguishable — and where `threatLookup` reported a **total provider
@@ -114,7 +116,7 @@ only, 5 min TTL, URL re-checked before reuse). The UI requests it via the
 `GET_LAST_SCAN` message.
 
 This exists because `openSidePanelWithWarning` sets a per-tab `?warning=1` path, and the
-UI used to run a *second* full scan on open — repeating the content-script injection, the
+UI used to run a _second_ full scan on open — repeating the content-script injection, the
 RDAP and threat lookups, the AI call, and appending a duplicate history entry.
 
 `openSidePanelWithWarning` also **resets the panel path to `sidepanel.html` after
@@ -123,7 +125,7 @@ later manual open on that tab re-enters the warning flow.
 
 `securityApi.sendMessage` is bounded by a 30 s timeout because an MV3 worker killed
 mid-request never invokes the callback, which would otherwise leave the UI spinning
-forever. It is also callback-based — mocks must *invoke* the callback, not just return
+forever. It is also callback-based — mocks must _invoke_ the callback, not just return
 a promise.
 
 Repeat manual scans of an unchanged page are served from an in-memory result cache in
@@ -133,6 +135,28 @@ restart). A cache hit skips RDAP, threat-intel, AI, and the history write, and i
 marked `cached: true` with `cacheAgeMs` so the UI can show "Cached result · Rescan".
 `SCAN_WEBSITE` accepts `force: true` (added to `scanRequestSchema`) to bypass it.
 Changed page content ⇒ different hash ⇒ full rescan.
+
+## Accuracy evaluation, popularity, and AI delivery
+
+- `eval/accuracy.eval.ts` runs `services/scanner/offlineScan.ts` (the shipped deterministic
+  rules, no network) over `eval/datasets/baseline.csv`. It must stay at **zero false
+  positives** and at or above `RECALL_FLOOR`; CI runs it. Add every reported false
+  positive or miss to the CSV. `EVAL_DATASET=path.csv` adds a report-only run.
+- `utils/popularSites.ts` uses the bundled Tranco top 30k (minus user-content hosts such as
+  weebly/netlify/github.io — see the script's exclusion list). Popularity neutralises
+  name-based brand relationships (`applyPopularity`, e.g. paypay.ne.jp), skips brand-claim
+  and AI escalation, and caps weak-only evidence at LOW_RISK. It never suppresses a threat
+  match, off-domain/cross-origin credentials (except between two popular domains), fake
+  warnings, HTTP passwords, or raw-IP logins.
+- User-initiated scans return the rule-based verdict immediately with `ai.status: "pending"`;
+  the background then runs AI, recomputes via the same `finalize()`, updates both caches,
+  re-delivers the verdict if it changed, and broadcasts `SCAN_UPDATED` (matched by
+  `scannedUrl` in the UI). Auto-scans still await AI because their warnings depend on it.
+- Cost guards: `consumeAiQuota()` (50 user-initiated AI reviews/day/install) and the server's
+  `AI_DAILY_MAX` per-IP 24 h limiter on `/api/analyze`, on top of the 6 h server result cache.
+- `emailCredentialForms` counts email/username-only sign-in steps (two-step phishing kits).
+  It only matters through `findUnbackedBrandClaim`, which additionally requires a sign-in
+  title for email-only pages so newsletter forms never qualify.
 
 ## Page profile and brand-claim detection
 
@@ -260,6 +284,10 @@ so cached scans that skipped injection still warn. Surprising when testing.
 - **Userinfo deception requires a domain-like username.** `paypal.com@evil.example` is the
   classic shape and qualifies. A bare basic-auth username (`apple:password@internal`) does
   not, and private/local hosts are excluded.
+- **User-trusted sites** (`storage.ts#getTrustedSites`, keyed by registrable domain) silence
+  the banner, submit guard, side panel and tab block, but **never** a threat-list match
+  (`threat.match.matched` / `safeBrowsingStatus === "KNOWN_MALICIOUS"`). The verdict itself
+  is still computed and shown.
 - **No secrets in `extension/`.** `GROQ_API_KEY`, `GOOGLE_SAFEBROWSING_API_KEY` stay in the
   server env. Server must not log request bodies; pino redacts.
 - Backend `.env` is loaded relative to the module file (3 candidate paths) so the server
@@ -299,7 +327,7 @@ so cached scans that skipped injection still warn. Surprising when testing.
   via `chrome.scripting`.
 - **`content.js` MUST be built as an IIFE.** `wrapContentScriptInIife()` in `vite.config.ts`
   enforces this. `output.format` is `"es"` (the service worker needs a module), which does
-  *not* scope a content script's top-level `const`/`let` — they land in the isolated-world
+  _not_ scope a content script's top-level `const`/`let` — they land in the isolated-world
   global scope. Because the background re-injects `content.js` on **every** scan, and scans
   fire from navigation, tab activation, and SPA route changes, a second injection threw
   `SyntaxError: Identifier 'w' has already been declared`, killing the entire script (page

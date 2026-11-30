@@ -9,5 +9,12 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "tests", "../shared/src", "vite.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "eval",
+    "../shared/src",
+    "vite.config.ts",
+    "vitest.eval.config.ts"
+  ]
 }

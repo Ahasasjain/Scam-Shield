@@ -66,6 +66,7 @@ export const pageSignalsSchema = z.object({
   crossOriginSensitiveForms: z.number().int().nonnegative().optional(),
   offDomainSensitiveForms: z.number().int().nonnegative().optional(),
   suspiciousDownloadCount: z.number().int().nonnegative().optional(),
+  emailCredentialForms: z.number().int().nonnegative().optional(),
 });
 
 export const domainIdentitySchema = z.object({
@@ -219,7 +220,9 @@ export type ExtensionMessage =
   | { type: "GET_SETTINGS" }
   | { type: "GET_LAST_SCAN"; payload: ScanRequest }
   | { type: "PAGE_NAVIGATED"; url: string }
-  | { type: "BYPASS_BLOCK"; url: string };
+  | { type: "BYPASS_BLOCK"; url: string }
+  /** Background → UI: a deferred AI review finished for `payload.scannedUrl`. */
+  | { type: "SCAN_UPDATED"; payload: unknown };
 
 /**
  * Reuses the verdict the background worker already computed for a tab.
@@ -239,6 +242,7 @@ export interface LastScanPayload {
   ai:
     | { status: "enabled"; result: unknown }
     | { status: "unavailable"; reason: string }
+    | { status: "pending" }
     | { status: "disabled" };
   scannedUrl: string;
   durationMs: number;
@@ -272,6 +276,7 @@ export interface ScanSuccessPayload {
   ai:
     | { status: "enabled"; result: unknown }
     | { status: "unavailable"; reason: string }
+    | { status: "pending" }
     | { status: "disabled" };
   scannedUrl: string;
   durationMs: number;

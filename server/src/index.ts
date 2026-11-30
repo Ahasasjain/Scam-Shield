@@ -27,6 +27,8 @@ interface Env {
   ALLOWED_EXTENSION_ORIGINS: string;
   RATE_LIMIT_MAX: string;
   RATE_LIMIT_WINDOW_MINUTES: string;
+  /** Per-IP cap on AI analyses per 24 h, on top of the short-window limit. */
+  AI_DAILY_MAX: string;
   /** Threat lookups run on every page scan, so they get their own budget. */
   THREAT_RATE_LIMIT_MAX: string;
   THREAT_RATE_LIMIT_WINDOW_MINUTES: string;
@@ -42,6 +44,7 @@ function loadEnv(): Env {
     ALLOWED_EXTENSION_ORIGINS: process.env["ALLOWED_EXTENSION_ORIGINS"] ?? "",
     RATE_LIMIT_MAX: process.env["RATE_LIMIT_MAX"] ?? "20",
     RATE_LIMIT_WINDOW_MINUTES: process.env["RATE_LIMIT_WINDOW_MINUTES"] ?? "15",
+    AI_DAILY_MAX: process.env["AI_DAILY_MAX"] ?? "300",
     THREAT_RATE_LIMIT_MAX: process.env["THREAT_RATE_LIMIT_MAX"] ?? "600",
     THREAT_RATE_LIMIT_WINDOW_MINUTES:
       process.env["THREAT_RATE_LIMIT_WINDOW_MINUTES"] ?? "15",
@@ -53,6 +56,7 @@ function loadEnv(): Env {
   for (const key of [
     "RATE_LIMIT_MAX",
     "RATE_LIMIT_WINDOW_MINUTES",
+    "AI_DAILY_MAX",
     "THREAT_RATE_LIMIT_MAX",
     "THREAT_RATE_LIMIT_WINDOW_MINUTES",
   ] as const) {
@@ -100,8 +104,12 @@ function createApp(env: Env): express.Express {
   // exhaust the AI budget, because threat-lookup fires on every page scan.
   app.use(
     "/api/analyze",
-    createAiRateLimiter(Number(env.RATE_LIMIT_MAX), Number(env.RATE_LIMIT_WINDOW_MINUTES)),
+    createAiRateLimiter(
+      Number(env.RATE_LIMIT_MAX),
+      Number(env.RATE_LIMIT_WINDOW_MINUTES),
+    ),
   );
+  app.use("/api/analyze", createAiRateLimiter(Number(env.AI_DAILY_MAX), 24 * 60));
   app.use(
     "/api/threat-lookup",
     createThreatRateLimiter(

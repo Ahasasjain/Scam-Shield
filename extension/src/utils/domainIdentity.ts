@@ -608,12 +608,7 @@ export const BRANDS: readonly BrandDefinition[] = [
   {
     id: "walmart",
     names: ["walmart", "wallmart"],
-    officialDomains: [
-      "walmart.com",
-      "walmart.ca",
-      "walmart.co.uk",
-      "walmart.com.mx",
-    ],
+    officialDomains: ["walmart.com", "walmart.ca", "walmart.co.uk", "walmart.com.mx"],
   },
   {
     id: "alibaba",
@@ -987,6 +982,21 @@ const PHISHING_KEYWORDS = [
   "notice",
   "case",
   "id",
+  // Delivery, wallet and account-lock lures seen in brand-compound scam domains.
+  "security",
+  "check",
+  "locked",
+  "suspend",
+  "restore",
+  "wallet",
+  "airdrop",
+  "claim",
+  "refund",
+  "kyc",
+  "parcel",
+  "package",
+  "redelivery",
+  "delivery",
 ] as const;
 
 function hasPhishingKeyword(value: string): boolean {
@@ -1026,6 +1036,11 @@ const STRONG_COMPOUND_KEYWORDS = [
   "signin",
   "password",
   "credential",
+  "locked",
+  "suspend",
+  "restore",
+  "kyc",
+  "refund",
 ] as const;
 
 function hasStrongCompoundKeyword(value: string): boolean {
@@ -1174,8 +1189,8 @@ export function decodePunycodeLabel(label: string): string | null {
   for (
     let index = basic > 0 ? basic + 1 : 0;
     index < inputLength;
-    /* advanced inside the loop */
-  ) {
+  ) /* advanced inside the loop */
+  {
     const oldi = i;
     let w = 1;
     for (let k = base; ; k += base) {
@@ -1205,13 +1220,11 @@ export function decodePunycodeLabel(label: string): string | null {
     delta = oldi === 0 ? Math.floor(delta / damp) : delta >> 1;
     delta += Math.floor(delta / outLength);
     let k2 = 0;
-    while (delta > (((base - tMin) * tMax) >> 1)) {
+    while (delta > ((base - tMin) * tMax) >> 1) {
       delta = Math.floor(delta / (base - tMin));
       k2 += base;
     }
-    bias = Math.floor(
-      k2 + ((base - tMin + 1) * delta) / (delta + skew),
-    );
+    bias = Math.floor(k2 + ((base - tMin + 1) * delta) / (delta + skew));
 
     if (Math.floor(i / outLength) > maxInt - n) return null;
     n += Math.floor(i / outLength);
@@ -1239,9 +1252,7 @@ function decodeIdnHostname(hostname: string): string {
 
 /** Strips hyphens/dots and applies homoglyph substitutions. */
 export function normalizeDomainLabel(label: string): string {
-  let out = normalizeConfusableText(label)
-    .replaceAll("-", "")
-    .replaceAll(".", "");
+  let out = normalizeConfusableText(label).replaceAll("-", "").replaceAll(".", "");
   for (const [from, to] of HOMOGLYPHS) out = out.replace(from, to);
   return out;
 }
@@ -1324,16 +1335,11 @@ function findCompoundBrand(label: string): BrandDefinition | null {
         const before = label.slice(0, index);
         const after = label.slice(index + name.length);
         const beforeIsBoundary =
-          index === 0 ||
-          label[index - 1] === "-" ||
-          endsWithPhishingKeyword(before);
+          index === 0 || label[index - 1] === "-" || endsWithPhishingKeyword(before);
         const afterIsBoundary =
-          after === "" ||
-          after.startsWith("-") ||
-          startsWithPhishingKeyword(after);
+          after === "" || after.startsWith("-") || startsWithPhishingKeyword(after);
         const genericBrand = GENERIC_BRAND_NAMES.has(name);
-        const strongEvidence =
-          !genericBrand || hasStrongCompoundKeyword(label);
+        const strongEvidence = !genericBrand || hasStrongCompoundKeyword(label);
         if (beforeIsBoundary && afterIsBoundary && strongEvidence) return brand;
         index = label.indexOf(name, index + 1);
       }
@@ -1347,9 +1353,7 @@ function findCompoundBrand(label: string): BrandDefinition | null {
  * a compound must still contain a phishing keyword; a bare `paypal-blog`
  * segment is left to the weaker brand-in-path rule.
  */
-export function findCompoundBrandInLabel(
-  label: string,
-): BrandDefinition | null {
+export function findCompoundBrandInLabel(label: string): BrandDefinition | null {
   const normalized = normalizeConfusableText(label);
   if (!hasPhishingKeyword(normalized)) return null;
   return findCompoundBrand(normalized);
@@ -1416,19 +1420,15 @@ function bestBrandMatchForLabel(label: string): LabelBrandMatch | null {
       const officialFirstLabel = officialDomain.split(".")[0] ?? "";
       if (officialFirstLabel.length === 0) continue;
 
-      const exactRawLabel =
-        lowerLabel === officialFirstLabel.toLowerCase();
+      const exactRawLabel = lowerLabel === officialFirstLabel.toLowerCase();
       if (officialFirstLabel.length < 5) {
-        const exactHomoglyphToken = label
-          .split(/[-_]+/)
-          .some((token) => {
-            const lowerToken = token.toLowerCase();
-            return (
-              lowerToken !== officialFirstLabel.toLowerCase() &&
-              normalizeDomainLabel(token) ===
-                normalizeDomainLabel(officialFirstLabel)
-            );
-          });
+        const exactHomoglyphToken = label.split(/[-_]+/).some((token) => {
+          const lowerToken = token.toLowerCase();
+          return (
+            lowerToken !== officialFirstLabel.toLowerCase() &&
+            normalizeDomainLabel(token) === normalizeDomainLabel(officialFirstLabel)
+          );
+        });
         if (!exactRawLabel && !exactHomoglyphToken) continue;
       }
 
@@ -1437,8 +1437,7 @@ function bestBrandMatchForLabel(label: string): LabelBrandMatch | null {
       if (
         !best ||
         score > best.score ||
-        (score === best.score &&
-          officialDomain.length > best.domain.length)
+        (score === best.score && officialDomain.length > best.domain.length)
       ) {
         best = {
           domain: officialDomain,
@@ -1499,9 +1498,7 @@ export function classifyDomain(hostname: string, pathname = ""): DomainIdentity 
       detectedBrand: officialMatch.brand.id,
       matchedOfficialDomain: officialMatch.officialDomain,
       relationship:
-        lower === officialMatch.officialDomain
-          ? "official"
-          : "trusted-subdomain",
+        lower === officialMatch.officialDomain ? "official" : "trusted-subdomain",
     };
   }
 
@@ -1519,9 +1516,7 @@ export function classifyDomain(hostname: string, pathname = ""): DomainIdentity 
   // micros0ft-login.example are caught (§1.3). IDN labels are decoded first:
   // `xn--pple-43d` is Cyrillic-а "apple", not an unrelated ASCII string.
   const regLower = registrableDomain.toLowerCase();
-  const skeletonRegistrable = normalizeConfusableText(
-    decodeIdnHostname(regLower),
-  );
+  const skeletonRegistrable = normalizeConfusableText(decodeIdnHostname(regLower));
   const firstLabel = decodeIdnHostname(regLower.split(".")[0] ?? "");
   const primaryMatch = bestBrandMatchForLabel(firstLabel);
 
@@ -1547,8 +1542,7 @@ export function classifyDomain(hostname: string, pathname = ""): DomainIdentity 
   // (e.g. google.login.attacker.example).
   const matchedSubdomainName =
     brand?.names.find(
-      (name) =>
-        !skeletonRegistrable.includes(name) && skeletonHostname.includes(name),
+      (name) => !skeletonRegistrable.includes(name) && skeletonHostname.includes(name),
     ) ?? "";
   const brandInSubdomainOnly = matchedSubdomainName !== "";
 
@@ -1562,7 +1556,9 @@ export function classifyDomain(hostname: string, pathname = ""): DomainIdentity 
       detectedBrand: subdomainMatch.brand.id,
       matchedOfficialDomain: subdomainMatch.domain,
       relationship: "brand-in-subdomain",
-      normalizedRegistrableDomain: normalizeDomainLabel(subdomainMatch.officialFirstLabel),
+      normalizedRegistrableDomain: normalizeDomainLabel(
+        subdomainMatch.officialFirstLabel,
+      ),
       similarity: subdomainMatch.score,
     };
   }

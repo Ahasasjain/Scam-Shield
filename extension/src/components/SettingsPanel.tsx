@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import type { ExtensionSettings, ThemeSetting } from "@shared/index";
 import { useRedirectTracking } from "@/hooks/useExtensionState";
+import { getTrustedSites, setSiteTrusted } from "@/utils/storage";
 
 interface SettingsPanelProps {
   settings: ExtensionSettings;
@@ -12,6 +14,11 @@ const THEMES: ThemeSetting[] = ["light", "dark", "system"];
 /** Settings (spec §25) — honest privacy explanation, no overclaiming. */
 export function SettingsPanel({ settings, onUpdate, onReset }: SettingsPanelProps) {
   const { granted: redirectGranted, request: requestRedirect } = useRedirectTracking();
+  const [trustedSites, setTrustedSites] = useState<string[]>([]);
+
+  useEffect(() => {
+    void getTrustedSites().then(setTrustedSites, () => setTrustedSites([]));
+  }, []);
 
   return (
     <div className="space-y-3">
@@ -82,8 +89,8 @@ export function SettingsPanel({ settings, onUpdate, onReset }: SettingsPanelProp
                 Redirect-chain tracking
               </h3>
               <p className="mt-0.5">
-                Off — scans report redirects as unavailable. Grant the optional
-                browser permission to enable it.
+                Off — scans report redirects as unavailable. Grant the optional browser
+                permission to enable it.
               </p>
             </div>
             <button
@@ -97,15 +104,42 @@ export function SettingsPanel({ settings, onUpdate, onReset }: SettingsPanelProp
         </section>
       )}
 
+      {trustedSites.length > 0 && (
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs shadow-sm dark:border-white/10 dark:bg-white/5">
+          <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
+            Trusted sites
+          </h3>
+          <p className="mt-0.5 text-slate-500 dark:text-slate-400">
+            No warnings on these sites unless they appear on a threat list.
+          </p>
+          <ul className="mt-2 space-y-1">
+            {trustedSites.map((site) => (
+              <li key={site} className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                  {site}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void setSiteTrusted(site, false).then(setTrustedSites)}
+                  className="shrink-0 rounded-lg px-2 py-1 font-bold text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs leading-relaxed text-slate-500 shadow-sm dark:border-white/10 dark:bg-white/5 dark:text-slate-400">
         <h3 className="mb-1 text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
           Privacy
         </h3>
         <p>
-          ScamShield stores scan history and settings only on this device. When local
-          evidence justifies enrichment, only minimal sanitized security signals are
-          sent to the ScamShield API — never passwords, cookies, tokens, or full page
-          contents.
+          ScamShield stores scan history and settings only on this device. Scans send
+          sanitized security signals to the ScamShield API, and AI reviews also include
+          the page title, description and a short redacted text excerpt — never
+          passwords, form values, cookies, or tokens.
         </p>
       </section>
 

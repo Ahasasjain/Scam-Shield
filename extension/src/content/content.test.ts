@@ -125,14 +125,14 @@ describe("personal data is reported but not blocking", () => {
     expect(kindsIn(form)).toContain("personal");
   });
 
-  it.each([
-    '<input type="tel" name="mobile">',
-    '<input name="phone">',
-  ])("detects %s as contact data, not scored personal data", (input) => {
-    const form = formWith(input);
-    expect(kindsIn(form)).toContain("contact");
-    expect(kindsIn(form)).not.toContain("personal");
-  });
+  it.each(['<input type="tel" name="mobile">', '<input name="phone">'])(
+    "detects %s as contact data, not scored personal data",
+    (input) => {
+      const form = formWith(input);
+      expect(kindsIn(form)).toContain("contact");
+      expect(kindsIn(form)).not.toContain("personal");
+    },
+  );
 
   it("does not interrupt submission for a phone-only form", () => {
     // A newsletter/checkout phone field must not trip the guard, otherwise

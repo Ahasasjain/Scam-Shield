@@ -29,7 +29,13 @@ interface FeedData {
 }
 
 function emptyFeed(): FeedData {
-  return { exact: new Set(), paths: new Set(), hosts: new Set(), lastUpdated: 0, entryCount: 0 };
+  return {
+    exact: new Set(),
+    paths: new Set(),
+    hosts: new Set(),
+    lastUpdated: 0,
+    entryCount: 0,
+  };
 }
 
 let feed: FeedData = emptyFeed();
@@ -43,17 +49,74 @@ let refreshTimer: NodeJS.Timeout | null = null;
  * exact URL / path match counts.
  */
 const SHARED_HOST_DOMAINS = [
-  "google.com", "googleapis.com", "googleusercontent.com", "forms.gle", "goo.gl", "g.page",
-  "microsoft.com", "live.com", "office.com", "office365.com", "outlook.com", "sharepoint.com",
-  "onedrive.com", "1drv.ms", "microsoftonline.com", "dropbox.com", "dropboxusercontent.com",
-  "box.com", "github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "notion.so",
-  "canva.com", "figma.com", "adobe.com", "typeform.com", "jotform.com", "surveymonkey.com",
-  "wix.com", "ipfs.io", "dweb.link", "cloudflare-ipfs.com", "bit.ly", "t.co", "tinyurl.com",
-  "linktr.ee", "telegra.ph", "medium.com", "mega.nz", "mediafire.com", "wetransfer.com",
-  "discord.com", "discordapp.com", "discord.gg", "t.me", "whatsapp.com", "wa.me", "facebook.com",
-  "fb.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "apple.com",
-  "icloud.com", "amazon.com", "amazonaws.com", "archive.org", "zoho.com", "force.com",
-  "my.site.com", "sendgrid.net", "list-manage.com", "mandrillapp.com", "rs6.net", "yandex.ru",
+  "google.com",
+  "googleapis.com",
+  "googleusercontent.com",
+  "forms.gle",
+  "goo.gl",
+  "g.page",
+  "microsoft.com",
+  "live.com",
+  "office.com",
+  "office365.com",
+  "outlook.com",
+  "sharepoint.com",
+  "onedrive.com",
+  "1drv.ms",
+  "microsoftonline.com",
+  "dropbox.com",
+  "dropboxusercontent.com",
+  "box.com",
+  "github.com",
+  "githubusercontent.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "notion.so",
+  "canva.com",
+  "figma.com",
+  "adobe.com",
+  "typeform.com",
+  "jotform.com",
+  "surveymonkey.com",
+  "wix.com",
+  "ipfs.io",
+  "dweb.link",
+  "cloudflare-ipfs.com",
+  "bit.ly",
+  "t.co",
+  "tinyurl.com",
+  "linktr.ee",
+  "telegra.ph",
+  "medium.com",
+  "mega.nz",
+  "mediafire.com",
+  "wetransfer.com",
+  "discord.com",
+  "discordapp.com",
+  "discord.gg",
+  "t.me",
+  "whatsapp.com",
+  "wa.me",
+  "facebook.com",
+  "fb.com",
+  "instagram.com",
+  "linkedin.com",
+  "twitter.com",
+  "x.com",
+  "youtube.com",
+  "apple.com",
+  "icloud.com",
+  "amazon.com",
+  "amazonaws.com",
+  "archive.org",
+  "zoho.com",
+  "force.com",
+  "my.site.com",
+  "sendgrid.net",
+  "list-manage.com",
+  "mandrillapp.com",
+  "rs6.net",
+  "yandex.ru",
 ];
 
 export function isSharedHost(host: string): boolean {
@@ -148,7 +211,10 @@ function parseFeed(text: string): FeedData {
 }
 
 /** Test hook: load a feed body without the network. */
-export function loadFeedForTest(text: string, which: "openphish" | "urlhaus" = "openphish"): void {
+export function loadFeedForTest(
+  text: string,
+  which: "openphish" | "urlhaus" = "openphish",
+): void {
   if (which === "openphish") feed = parseFeed(text);
   else urlhaus = parseFeed(text);
 }
@@ -161,7 +227,10 @@ async function downloadFeed(url: string, name: string): Promise<FeedData | null>
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) {
-      logger.warn({ status: response.status, feed: name }, "threat feed download failed");
+      logger.warn(
+        { status: response.status, feed: name },
+        "threat feed download failed",
+      );
       return null;
     }
     const data = parseFeed(await response.text());
@@ -214,7 +283,8 @@ function lookupIn(
   const segments = keys.path.slice(keys.host.length).split("/").filter(Boolean);
   const minDepth = shared ? 2 : 1;
   for (let depth = segments.length - 1; depth >= minDepth; depth -= 1) {
-    if (data.paths.has(`${keys.host}/${segments.slice(0, depth).join("/")}`)) return "high";
+    if (data.paths.has(`${keys.host}/${segments.slice(0, depth).join("/")}`))
+      return "high";
   }
   if (!shared && data.paths.has(keys.host)) return "high";
 
@@ -231,10 +301,21 @@ export function lookupFeed(url: string): FeedLookupResult | null {
   if (!keys) return null;
 
   const phish = lookupIn(feed, keys);
-  if (phish) return { matched: true, threatType: "phishing", confidence: phish, source: "openphish" };
+  if (phish)
+    return {
+      matched: true,
+      threatType: "phishing",
+      confidence: phish,
+      source: "openphish",
+    };
   const malware = lookupIn(urlhaus, keys);
   if (malware) {
-    return { matched: true, threatType: "malware", confidence: malware, source: "urlhaus" };
+    return {
+      matched: true,
+      threatType: "malware",
+      confidence: malware,
+      source: "urlhaus",
+    };
   }
   return null;
 }

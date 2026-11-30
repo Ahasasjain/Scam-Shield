@@ -243,9 +243,7 @@ export class LocalFeedProvider implements ThreatIntelProvider {
       // A curated list is not an authoritative provider: a miss here means
       // "not in our small bundled list", never "no known threat".
       safeBrowsingStatus: matched ? "KNOWN_MALICIOUS" : "UNKNOWN",
-      ...(matched
-        ? { threatType: "phishing", confidence: "high" as const }
-        : {}),
+      ...(matched ? { threatType: "phishing", confidence: "high" as const } : {}),
       source: this.name,
       checkedAt: Date.now(),
     };

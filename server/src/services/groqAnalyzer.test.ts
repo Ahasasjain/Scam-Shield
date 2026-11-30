@@ -59,6 +59,18 @@ const validGroqJson = JSON.stringify({
 });
 
 describe("GroqAnalyzer", () => {
+  it("serves an identical page from cache without a second Groq call", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(response(200, validGroqJson));
+    const analyzer = new GroqAnalyzer({ apiKey: "gsk-test", model: "m", fetchImpl });
+
+    const first = await analyzer.analyze(context);
+    const second = await analyzer.analyze(context);
+
+    expect(second).toEqual(first);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
   it("forwards re-redacted page context and returns the site summary", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       response(
@@ -128,34 +140,34 @@ describe("GroqAnalyzer", () => {
 
   it.each([
     // Password-reset tokens in the PATH, not just the query string.
-    ["https://evil.example/reset/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"],
+    [
+      "https://evil.example/reset/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+    ],
     // Email address as a path segment.
     ["https://evil.example/u/jane.doe@example.com/verify", "jane.doe@example.com"],
     // Query string and fragment must never survive.
     ["https://evil.example/login?token=supersecret123#frag", "supersecret123"],
-  ])(
-    "never transmits secrets or PII embedded in %s",
-    async (url, forbidden) => {
-      const fetchImpl = vi.fn().mockResolvedValue(response(200, validGroqJson));
-      const analyzer = new GroqAnalyzer({
-        apiKey: "gsk-test",
-        model: "openai/gpt-oss-120b",
-        fetchImpl,
-      });
+  ])("never transmits secrets or PII embedded in %s", async (url, forbidden) => {
+    const fetchImpl = vi.fn().mockResolvedValue(response(200, validGroqJson));
+    const analyzer = new GroqAnalyzer({
+      apiKey: "gsk-test",
+      model: "openai/gpt-oss-120b",
+      fetchImpl,
+    });
 
-      await analyzer.analyze({ ...context, url });
+    await analyzer.analyze({ ...context, url });
 
-      const request = fetchImpl.mock.calls[0]?.[1] as RequestInit;
-      const body = JSON.parse(String(request.body)) as {
-        messages: Array<{ content: string }>;
-      };
-      const userPrompt = body.messages[1]?.content ?? "";
+    const request = fetchImpl.mock.calls[0]?.[1] as RequestInit;
+    const body = JSON.parse(String(request.body)) as {
+      messages: Array<{ content: string }>;
+    };
+    const userPrompt = body.messages[1]?.content ?? "";
 
-      expect(userPrompt).not.toContain(forbidden);
-      // The path SHAPE is still preserved, so path-based rules keep working.
-      expect(userPrompt).toContain("evil.example");
-    },
-  );
+    expect(userPrompt).not.toContain(forbidden);
+    // The path SHAPE is still preserved, so path-based rules keep working.
+    expect(userPrompt).toContain("evil.example");
+  });
 
   it("keeps non-sensitive path structure for risk analysis", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(response(200, validGroqJson));

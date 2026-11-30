@@ -113,6 +113,8 @@ export interface CollectedPageSignals {
   offDomainSensitiveForms: number;
   /** §6: suspicious download links (executables / archives). */
   suspiciousDownloadCount: number;
+  /** Email/username-only sign-in steps (no password yet), e.g. "Enter your email to continue". */
+  emailCredentialForms: number;
 }
 
 const HIGH_RISK_VERDICTS = new Set(["SUSPICIOUS", "HIGH_RISK", "DANGEROUS"]);
@@ -135,8 +137,21 @@ const OTP_SELECTORS = [
 
 /** Non-payment "card" fields: gift/loyalty/ID cards, greeting messages, holder names. */
 const CARD_EXCLUDES = [
-  "gift", "loyal", "member", "reward", "discount", "message", "holder", "business",
-  "library", "idcard", "id_card", "postcard", "scorecard", "flashcard", "greeting",
+  "gift",
+  "loyal",
+  "member",
+  "reward",
+  "discount",
+  "message",
+  "holder",
+  "business",
+  "library",
+  "idcard",
+  "id_card",
+  "postcard",
+  "scorecard",
+  "flashcard",
+  "greeting",
 ];
 const notCard = (attr: string): string =>
   CARD_EXCLUDES.map((word) => `:not([${attr}*="${word}" i])`).join("");
@@ -249,13 +264,7 @@ const HIGH_IMPACT_KINDS = new Set<SensitiveKind>([
   "upi",
 ]);
 
-const NON_INPUT_TYPES = new Set([
-  "hidden",
-  "submit",
-  "button",
-  "reset",
-  "image",
-]);
+const NON_INPUT_TYPES = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 /**
  * A field can only be "requested" from the user if it is an editable input.
@@ -978,7 +987,8 @@ function metaContent(selector: string): string | null {
 function structuredDataTypes(): string[] {
   const types = new Set<string>();
   const visit = (node: unknown, depth: number): void => {
-    if (depth > 3 || types.size >= 8 || node === null || typeof node !== "object") return;
+    if (depth > 3 || types.size >= 8 || node === null || typeof node !== "object")
+      return;
     if (Array.isArray(node)) {
       for (const item of node.slice(0, 20)) visit(item, depth + 1);
       return;
@@ -1034,10 +1044,11 @@ function collectProfile(bodyText: string): CollectedPageProfile {
       (bodyText.match(/(?:[$€£₹¥]\s?\d|\b(?:usd|eur|inr|rs\.?)\s?\d)/gi) ?? []).length,
       100,
     ),
-    textExcerpt: cleanText(bodyText.slice(0, 4000), 1500)?.replace(
-      LONG_NUMBER_PATTERN,
-      "[number]",
-    ) ?? null,
+    textExcerpt:
+      cleanText(bodyText.slice(0, 4000), 1500)?.replace(
+        LONG_NUMBER_PATTERN,
+        "[number]",
+      ) ?? null,
     resourceHosts: crossOriginResourceHosts(),
   };
 }
@@ -1157,7 +1168,73 @@ function collectSignals(bodyText: string): CollectedPageSignals {
     crossOriginSensitiveForms,
     offDomainSensitiveForms,
     suspiciousDownloadCount,
+    emailCredentialForms: countEmailCredentialSteps(),
   };
+}
+
+const IDENTIFIER_SELECTOR = [
+  'input[type="email"]',
+  'input[autocomplete~="username" i]',
+  'input[autocomplete~="email" i]',
+  'input[name="loginfmt" i]',
+  'input[name*="email" i]',
+  'input[name*="username" i]',
+  'input[name*="userid" i]',
+  'input[name="login" i]',
+  'input[id*="email" i]',
+  'input[id*="username" i]',
+].join(", ");
+
+const NOT_A_SIGN_IN =
+  /subscribe|newsletter|sign up for|join (our|the) (list|community)|get updates|contact us|search/i;
+
+function editableInputs(root: ParentNode): HTMLInputElement[] {
+  return Array.from(root.querySelectorAll("input")).filter(isUserEditableInput);
+}
+
+/**
+ * The first step of a two-step sign-in collects only an email/username. Kept
+ * deliberately narrow: newsletter, contact and signup forms also ask for an
+ * email, so long forms, textareas and subscribe wording are excluded.
+ */
+function countEmailCredentialSteps(): number {
+  const isIdentifierStep = (root: ParentNode, text: string): boolean => {
+    const inputs = editableInputs(root);
+    if (inputs.length === 0 || inputs.length > 3) return false;
+    if (
+      inputs.some(
+        (input) => (input.getAttribute("type") ?? "").toLowerCase() === "password",
+      )
+    ) {
+      return false;
+    }
+    if (root.querySelector("textarea, select")) return false;
+    if (!inputs.some((input) => input.matches(IDENTIFIER_SELECTOR))) return false;
+    return !NOT_A_SIGN_IN.test(text.slice(0, 600));
+  };
+
+  let count = 0;
+  for (const form of Array.from(document.querySelectorAll("form")).slice(0, 20)) {
+    if (isIdentifierStep(form, form.textContent ?? "")) count += 1;
+  }
+  if (count > 0) return count;
+
+  // Phishing kits often skip <form> and wire a lone field to JavaScript.
+  const formless = editableInputs(document).filter((input) => !input.form);
+  const allEditable = editableInputs(document);
+  if (
+    formless.length > 0 &&
+    allEditable.length <= 3 &&
+    formless.some((input) => input.matches(IDENTIFIER_SELECTOR)) &&
+    !allEditable.some(
+      (input) => (input.getAttribute("type") ?? "").toLowerCase() === "password",
+    ) &&
+    !document.querySelector("textarea") &&
+    !NOT_A_SIGN_IN.test(document.title)
+  ) {
+    return 1;
+  }
+  return 0;
 }
 
 // Re-injected on every scan, so installation MUST be idempotent. Registering
@@ -1171,65 +1248,65 @@ if (!state.installed) {
   // Answers signal-collection and risk-state requests over the extension
   // messaging channel.
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (typeof message !== "object" || message === null) return false;
-  const type = (message as { type?: string }).type;
+    if (typeof message !== "object" || message === null) return false;
+    const type = (message as { type?: string }).type;
 
-  // Liveness probe: lets the background worker confirm the listener exists
-  // before delivering a verdict, instead of firing into the void.
-  if (type === "PING") {
-    try {
-      sendResponse({ ok: true });
-    } catch {
-      // Receiver gone mid-reply — the worker treats this as absent.
-    }
-    return false;
-  }
-
-  if (type === "COLLECT_PAGE_SIGNALS") {
-    try {
-      // `innerText` forces a synchronous layout, so read it once for both.
-      const bodyText = readVisibleText();
-      const signals = collectSignals(bodyText);
-      let profile: CollectedPageProfile | null = null;
+    // Liveness probe: lets the background worker confirm the listener exists
+    // before delivering a verdict, instead of firing into the void.
+    if (type === "PING") {
       try {
-        profile = collectProfile(bodyText);
+        sendResponse({ ok: true });
       } catch {
-        // The description card is optional; detection must not depend on it.
+        // Receiver gone mid-reply — the worker treats this as absent.
       }
-      sendResponse({ ok: true, signals, profile });
-    } catch {
-      sendResponse({ ok: false, reason: "Signal collection failed" });
-    }
-    return false;
-  }
-
-  if (type === "SET_SCAN_RISK_STATE") {
-    const payload = message as {
-      type: string;
-      verdict?: string;
-      showWarning?: boolean;
-    };
-    state.scanVerdict = payload.verdict ?? null;
-    // A new verdict resets the user's previous choices.
-    state.proceedAnyway = false;
-    state.pendingRetry = null;
-    if (!state.scanVerdict || !HIGH_RISK_VERDICTS.has(state.scanVerdict)) {
-      destroySubmitModal();
-      destroyPageBanner();
-      state.warnedVerdict = null;
       return false;
     }
-    // Visit-time banner: fires for dangerous/suspicious verdicts whether or
-    // not the page has a form. Shown once per verdict per document — submit
-    // interceptions get their own modal, so this never doubles up.
-    if (payload.showWarning && state.warnedVerdict !== state.scanVerdict) {
-      state.warnedVerdict = state.scanVerdict;
-      showPageBanner(state.scanVerdict);
-    }
-    return false;
-  }
 
-  // Return true only when responding asynchronously — here it's synchronous.
+    if (type === "COLLECT_PAGE_SIGNALS") {
+      try {
+        // `innerText` forces a synchronous layout, so read it once for both.
+        const bodyText = readVisibleText();
+        const signals = collectSignals(bodyText);
+        let profile: CollectedPageProfile | null = null;
+        try {
+          profile = collectProfile(bodyText);
+        } catch {
+          // The description card is optional; detection must not depend on it.
+        }
+        sendResponse({ ok: true, signals, profile });
+      } catch {
+        sendResponse({ ok: false, reason: "Signal collection failed" });
+      }
+      return false;
+    }
+
+    if (type === "SET_SCAN_RISK_STATE") {
+      const payload = message as {
+        type: string;
+        verdict?: string;
+        showWarning?: boolean;
+      };
+      state.scanVerdict = payload.verdict ?? null;
+      // A new verdict resets the user's previous choices.
+      state.proceedAnyway = false;
+      state.pendingRetry = null;
+      if (!state.scanVerdict || !HIGH_RISK_VERDICTS.has(state.scanVerdict)) {
+        destroySubmitModal();
+        destroyPageBanner();
+        state.warnedVerdict = null;
+        return false;
+      }
+      // Visit-time banner: fires for dangerous/suspicious verdicts whether or
+      // not the page has a form. Shown once per verdict per document — submit
+      // interceptions get their own modal, so this never doubles up.
+      if (payload.showWarning && state.warnedVerdict !== state.scanVerdict) {
+        state.warnedVerdict = state.scanVerdict;
+        showPageBanner(state.scanVerdict);
+      }
+      return false;
+    }
+
+    // Return true only when responding asynchronously — here it's synchronous.
     return false;
   });
 

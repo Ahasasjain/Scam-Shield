@@ -38,8 +38,14 @@ import { calculateScore } from "@/utils/scoring";
 import { createLogger } from "@/utils/logger";
 import { isChromeInternalUrl, parseUrl } from "@/utils/url";
 import { validateScanUrl } from "@/utils/validation";
-import { addHistoryEntry, getAiBaseUrl, getSettings } from "@/utils/storage";
-import { classifyDomain } from "@/utils/domainIdentity";
+import {
+  addHistoryEntry,
+  consumeAiQuota,
+  getAiBaseUrl,
+  getSettings,
+  getTrustedSites,
+} from "@/utils/storage";
+import { classifyDomainForScan, isPopularDomain } from "@/utils/popularSites";
 import {
   buildPageContext,
   describePage,
@@ -72,6 +78,7 @@ interface ScanResultPayload {
   ai:
     | { status: "enabled"; result: unknown }
     | { status: "unavailable"; reason: string }
+    | { status: "pending" }
     | { status: "disabled" };
   scannedUrl: string;
   durationMs: number;
@@ -87,6 +94,10 @@ interface ScanResultPayload {
   /** Plain-language description of the page (local only, never in history). */
   page?: PageOverview;
   redirectPermissionGranted?: boolean;
+  /** Registrable domain used for the user's trusted-sites list. */
+  trustKey?: string;
+  /** The user trusts this site and no threat list matched it. */
+  userTrusted?: boolean;
   /** Served from the background scan cache instead of a fresh analysis. */
   cached?: boolean;
   /** How old the cached verdict was when served (ms). */
@@ -244,10 +255,11 @@ async function handleScanWebsite(
     redirects: redirectSignals,
     profile: pageProfile,
   });
-  const domainIdentity = classifyDomain(
+  const domainIdentity = classifyDomainForScan(
     parsed.hostname,
     new URL(validated.url).pathname,
   );
+  const popularDomain = isPopularDomain(domainIdentity.registrableDomain);
   const verifiedBrandDomain =
     domainIdentity.relationship === "official" ||
     domainIdentity.relationship === "trusted-subdomain";
@@ -255,6 +267,8 @@ async function handleScanWebsite(
   // A user who clicks Scan gets the AI review; auto-scans only call it when
   // local evidence warrants it, so ordinary browsing stays within rate limits.
   const userWantsAi = origin === "user" && Boolean(aiBaseUrl) && !verifiedBrandDomain;
+  const trustKey = (parsed.registrableDomain || parsed.hostname).toLowerCase();
+  const trustedByUser = (await getTrustedSites()).includes(trustKey);
 
   if (!payload.force) {
     const hit = scanCache.get(validated.url);
@@ -275,7 +289,17 @@ async function handleScanWebsite(
         hostname: parsed.hostname,
         cacheAgeMs,
       });
-      return { ok: true, data: { ...hit.payload, cached: true, cacheAgeMs } };
+      return {
+        ok: true,
+        data: {
+          ...hit.payload,
+          trustKey,
+          userTrusted:
+            trustedByUser && hit.payload.safeBrowsingStatus !== "KNOWN_MALICIOUS",
+          cached: true,
+          cacheAgeMs,
+        },
+      };
     }
   }
 
@@ -313,6 +337,7 @@ async function handleScanWebsite(
     profile: pageProfile,
     signals: pageSignals,
     domainIdentity,
+    popularDomain,
   });
   const pageContext = buildPageContext({
     url: validated.url,
@@ -334,10 +359,6 @@ async function handleScanWebsite(
 
   // 5. Optional AI analysis (§40): additional evidence only — never
   // overrides a confirmed threat-intel match.
-  let aiFactors: RiskFactor[] = [];
-  let aiStatus: ScanResultPayload["ai"] = { status: "disabled" };
-  let aiResult: AiAnalysisResult | null = null;
-
   // Correlations are recomputed after AI; this pass lets AI_TRIGGER_IDS see corr-* ids.
   const preAiCorrelations = evaluateCorrelations([...threatFactors, ...ruleFactors], {
     domainIdentity,
@@ -350,61 +371,214 @@ async function handleScanWebsite(
     __SCAMSHIELD_AI_ALWAYS_RUN__ || userWantsAi,
   );
 
-  if (aiBaseUrl && aiDecision.needed) {
-    const analyzer = new HttpAIAnalyzer({ baseUrl: aiBaseUrl });
-    const aiOutcome = await analyzer.analyze(context);
-    if (aiOutcome.status === "ok") {
-      aiResult = aiOutcome.result;
-      // A "safe" AI opinion contributes no deductions; stray low-value
-      // indicators on a page the model itself calls legitimate are noise.
-      aiFactors =
-        aiOutcome.result.riskLevel === "safe"
-          ? []
-          : aiOutcome.result.indicators.map((indicator) => ({
-              id: `ai-${indicator.id}`,
-              title: indicator.title,
-              description: indicator.description,
-              severity: indicator.severity,
-              points: indicator.points,
-              source: "ai",
-            }));
-      aiStatus = { status: "enabled", result: aiOutcome.result };
-    } else {
-      aiStatus = { status: "unavailable", reason: aiOutcome.reason };
-    }
-  } else if (aiDecision.needed) {
-    aiStatus = {
-      status: "unavailable",
-      reason: "AI service endpoint is not configured.",
-    };
+  interface AiState {
+    status: ScanResultPayload["ai"];
+    result: AiAnalysisResult | null;
+    factors: RiskFactor[];
   }
-
-  // 6. Combine + score with correlation rules and evidence caps.
-  const baseFactors = [...threatFactors, ...ruleFactors, ...aiFactors];
-  const correlationFactors = evaluateCorrelations(baseFactors, {
-    domainIdentity,
-    threatMatch: threat.match,
-    url: validated.url,
+  const aiUnavailable = (reason: string): AiState => ({
+    status: { status: "unavailable", reason },
+    result: null,
+    factors: [],
   });
-  const allFactors = [...baseFactors, ...correlationFactors];
-  const { score, riskLevel, breakdown } = calculateScore(
-    [...ruleFactors, ...threatFactors],
-    aiFactors,
-    { domainIdentity, url: validated.url },
-  );
 
-  // 7. Final verdict from evidence + coverage (§29–§30).
-  const verdict = deriveVerdict({
-    score,
-    threatMatch: threat.match,
-    domainIdentity,
-    pageAnalyzed: pageSignals !== null,
-    factorIds: allFactors.map((f) => f.id),
+  const runAi = async (): Promise<AiState> => {
+    try {
+      const outcome = await new HttpAIAnalyzer({ baseUrl: aiBaseUrl }).analyze(context);
+      if (outcome.status !== "ok") return aiUnavailable(outcome.reason);
+      return {
+        status: { status: "enabled", result: outcome.result },
+        result: outcome.result,
+        // A "safe" AI opinion contributes no deductions; stray low-value
+        // indicators on a page the model itself calls legitimate are noise.
+        factors:
+          outcome.result.riskLevel === "safe"
+            ? []
+            : outcome.result.indicators.map((indicator) => ({
+                id: `ai-${indicator.id}`,
+                title: indicator.title,
+                description: indicator.description,
+                severity: indicator.severity,
+                points: indicator.points,
+                source: "ai",
+              })),
+      };
+    } catch {
+      return aiUnavailable("AI analysis failed unexpectedly.");
+    }
+  };
+
+  // A user's "trust this site" silences heuristic warnings, never a threat-list match.
+  const userTrusted = trustedByUser && !threat.match.matched;
+  const overview = describePage({
     url: validated.url,
-    ...(aiResult
-      ? { ai: { riskLevel: aiResult.riskLevel, confidence: aiResult.confidence } }
+    profile: pageProfile,
+    signals: pageSignals,
+    domainIdentity,
+    popularDomain,
+    ...(pageClaimedBrand ? { claimedBrand: pageClaimedBrand } : {}),
+    ...(domainSignals.available && typeof domainSignals.domainAgeDays === "number"
+      ? { domainAgeDays: domainSignals.domainAgeDays }
       : {}),
   });
+
+  // Steps 6-7: pure scoring + verdict, re-run when a deferred AI result lands.
+  const finalize = (ai: AiState): ScanResultPayload => {
+    const baseFactors = [...threatFactors, ...ruleFactors, ...ai.factors];
+    const correlationFactors = evaluateCorrelations(baseFactors, {
+      domainIdentity,
+      threatMatch: threat.match,
+      url: validated.url,
+    });
+    const allFactors = [...baseFactors, ...correlationFactors];
+    const { score, riskLevel, breakdown } = calculateScore(
+      [...ruleFactors, ...threatFactors],
+      ai.factors,
+      { domainIdentity, url: validated.url },
+    );
+    const verdict = deriveVerdict({
+      score,
+      threatMatch: threat.match,
+      domainIdentity,
+      pageAnalyzed: pageSignals !== null,
+      factorIds: allFactors.map((f) => f.id),
+      url: validated.url,
+      popularDomain,
+      ...(ai.result
+        ? { ai: { riskLevel: ai.result.riskLevel, confidence: ai.result.confidence } }
+        : {}),
+    });
+
+    const coverage: DetectionCoverage = {
+      url: true,
+      domainIdentity: true,
+      threatIntel: threat.match.available,
+      page: pageSignals !== null,
+      redirects: redirectSignals !== null,
+      reputation: domainSignals.available,
+    };
+    // A confirmed threat-intel match is by definition a known-malicious listing.
+    const safeBrowsingStatus: SafeBrowsingStatus =
+      threat.match.available && threat.match.matched
+        ? "KNOWN_MALICIOUS"
+        : threat.match.safeBrowsingStatus;
+    const coverageV2: DetectionCoverageV2 = {
+      ...coverage,
+      safeBrowsing: safeBrowsingStatus,
+    };
+
+    const evidence = buildEvidence({
+      factors: allFactors,
+      threat: threat.match,
+      safeBrowsingStatus,
+    });
+    const aiEnabled = ai.status.status === "enabled";
+    return {
+      score,
+      riskLevel,
+      verdict,
+      coverage,
+      factors: allFactors,
+      ai: ai.status,
+      confidence: deriveConfidence(evidence, coverageV2),
+      analysisMode: deriveAnalysisMode({
+        aiRan: ai.status.status !== "disabled" && ai.status.status !== "pending",
+        aiSucceeded: aiEnabled,
+        aiFindings: ai.factors.length,
+        verdict,
+      }),
+      safeBrowsingStatus,
+      evidence,
+      coverageV2,
+      aiAvailable: aiEnabled,
+      limitations: deriveLimitations(
+        coverageV2,
+        aiEnabled,
+        threat.match,
+        redirect.permissionGranted,
+      ),
+      scannedUrl: validated.url,
+      durationMs: Date.now() - startedAt,
+      breakdown,
+      page: {
+        ...overview,
+        ...(ai.result?.siteSummary ? { aiSummary: ai.result.siteSummary } : {}),
+        ...(ai.result?.siteCategory ? { aiCategory: ai.result.siteCategory } : {}),
+      },
+      redirectPermissionGranted: redirect.permissionGranted,
+      trustKey,
+      userTrusted,
+    };
+  };
+
+  // Deliver the verdict to the page so it can warn on visit and arm submit
+  // protection. The listener is not guaranteed to exist (cached scans skip
+  // injection; restricted pages refuse it), so probe and inject on demand.
+  const deliverVerdict = async (verdict: RiskVerdict): Promise<void> => {
+    try {
+      if (await ensureContentScript(payload.tabId)) {
+        await chrome.tabs.sendMessage(payload.tabId, {
+          type: "SET_SCAN_RISK_STATE",
+          verdict: userTrusted ? "LOW_RISK" : verdict,
+          showWarning:
+            !userTrusted &&
+            (verdict === "SUSPICIOUS" ||
+              verdict === "HIGH_RISK" ||
+              verdict === "DANGEROUS"),
+        });
+      }
+    } catch {
+      // The page cannot show warnings; the scan outcome stays authoritative.
+    }
+  };
+
+  // §17: lastScanByTab lets the UI reuse this verdict; scanCache serves repeat
+  // scans of an unchanged page. Missing redirect coverage gets a short TTL
+  // because that slice can flip to "checked" at any moment.
+  const commit = (result: ScanResultPayload): void => {
+    lastScanByTab.set(payload.tabId, {
+      url: validated.url,
+      at: Date.now(),
+      payload: result,
+    });
+    const cacheTtlMs = result.coverage.redirects
+      ? SCAN_CACHE_TTL_MS
+      : SCAN_CACHE_SHORT_TTL_MS;
+    scanCache.set(validated.url, {
+      at: Date.now(),
+      expiresAt: Date.now() + cacheTtlMs,
+      pageHash,
+      payload: result,
+    });
+    while (scanCache.size > SCAN_CACHE_MAX) {
+      const oldest = scanCache.keys().next();
+      if (oldest.done) break;
+      scanCache.delete(oldest.value);
+    }
+  };
+
+  // Manual scans show the rule-based verdict immediately and add the AI
+  // review when it lands; auto-scans wait, because their warnings use it.
+  let aiState: AiState = { status: { status: "disabled" }, result: null, factors: [] };
+  let deferAi = false;
+  if (aiDecision.needed) {
+    if (!aiBaseUrl) {
+      aiState = aiUnavailable("AI service endpoint is not configured.");
+    } else if (origin === "user") {
+      if (await consumeAiQuota()) {
+        aiState = { status: { status: "pending" }, result: null, factors: [] };
+        deferAi = true;
+      } else {
+        aiState = aiUnavailable(
+          "Daily AI review limit reached on this device. Rule-based protection is still active.",
+        );
+      }
+    } else {
+      aiState = await runAi();
+    }
+  }
+
+  const result = finalize(aiState);
 
   // Navigation may happen while remote threat or AI providers are running.
   // Never apply an old verdict to the newly loaded page.
@@ -426,155 +600,48 @@ async function handleScanWebsite(
     };
   }
 
-  // Deliver the verdict to the page so it can warn on visit and arm
-  // submit protection. The listener is NOT guaranteed to exist: cached scans
-  // skip injection, and injection can fail on restricted pages — so probe
-  // first and inject on demand instead of firing into the void.
-  try {
-    if (await ensureContentScript(payload.tabId)) {
-      await chrome.tabs.sendMessage(payload.tabId, {
-        type: "SET_SCAN_RISK_STATE",
-        verdict,
-        showWarning:
-          verdict === "SUSPICIOUS" || verdict === "HIGH_RISK" || verdict === "DANGEROUS",
-      });
-    }
-  } catch {
-    // The page cannot show warnings (restricted page, no access); the scan
-    // outcome remains authoritative and we never fail the scan for that.
-  }
-
-  const coverage: DetectionCoverage = {
-    url: true,
-    domainIdentity: true,
-    threatIntel: threat.match.available,
-    page: pageSignals !== null,
-    redirects: redirectSignals !== null,
-    reputation: domainSignals.available,
-  };
-
-  // --- Spec §10/§12: structured, explainable result -----------------------
-  // A confirmed threat-intel match is by definition a known-malicious listing.
-  const safeBrowsingStatus: SafeBrowsingStatus = threat.match.available
-    ? threat.match.matched
-      ? "KNOWN_MALICIOUS"
-      : threat.match.safeBrowsingStatus
-    : threat.match.safeBrowsingStatus;
-
-  const coverageV2: DetectionCoverageV2 = {
-    url: true,
-    domainIdentity: true,
-    threatIntel: threat.match.available,
-    page: pageSignals !== null,
-    redirects: redirectSignals !== null,
-    reputation: domainSignals.available,
-    safeBrowsing: safeBrowsingStatus,
-  };
-
-  const evidence = buildEvidence({
-    factors: allFactors,
-    threat: threat.match,
-    safeBrowsingStatus,
-  });
-  const confidence = deriveConfidence(evidence, coverageV2);
-  const analysisMode = deriveAnalysisMode({
-    aiRan: aiDecision.needed,
-    aiSucceeded: aiStatus.status === "enabled",
-    aiFindings: aiFactors.length,
-    verdict,
-  });
-  const limitations = deriveLimitations(
-    coverageV2,
-    aiStatus.status === "enabled",
-    threat.match,
-    redirect.permissionGranted,
-  );
-
-  const durationMs = Date.now() - startedAt;
+  await deliverVerdict(result.verdict);
 
   // 8. Persist minimal history metadata. No form values, no page text, no
   // credentials — only what the timeline needs to be useful (spec §18).
   await addHistoryEntry({
     url: validated.url,
     hostname: parsed.hostname,
-    score,
-    verdict,
-    analysisMode,
-    evidence: evidence.slice(0, 4).map((e) => e.title),
+    score: result.score,
+    verdict: result.verdict,
+    analysisMode: result.analysisMode,
+    evidence: result.evidence.slice(0, 4).map((e) => e.title),
     scannedAt: Date.now(),
   });
 
-  const result: ScanResultPayload = {
-    score,
-    riskLevel,
-    verdict,
-    coverage,
-    factors: allFactors,
-    ai: aiStatus,
-    // Spec §12 structured result.
-    confidence,
-    analysisMode,
-    safeBrowsingStatus,
-    evidence,
-    coverageV2,
-    aiAvailable: aiStatus.status === "enabled",
-    limitations,
-    scannedUrl: validated.url,
-    durationMs,
-    breakdown,
-    page: {
-      ...describePage({
-        url: validated.url,
-        profile: pageProfile,
-        signals: pageSignals,
-        domainIdentity,
-        ...(pageClaimedBrand ? { claimedBrand: pageClaimedBrand } : {}),
-        ...(domainSignals.available && typeof domainSignals.domainAgeDays === "number"
-          ? { domainAgeDays: domainSignals.domainAgeDays }
-          : {}),
-      }),
-      ...(aiResult?.siteSummary ? { aiSummary: aiResult.siteSummary } : {}),
-      ...(aiResult?.siteCategory ? { aiCategory: aiResult.siteCategory } : {}),
-    },
-    redirectPermissionGranted: redirect.permissionGranted,
-  };
-
-  // §17: make this verdict available to the UI so opening the warning panel
-  // reuses it instead of triggering a second full scan (which would repeat
-  // the content-script injection, RDAP and threat lookups, the AI call, and
-  // append a duplicate history entry).
-  lastScanByTab.set(payload.tabId, {
-    url: validated.url,
-    at: Date.now(),
-    payload: result,
-  });
-
-  // Populate the scan cache (keyed by normalized URL + page hash). Cached
-  // hits never append a duplicate history entry. A verdict missing redirect
-  // coverage gets a SHORT TTL: that slice can flip to "checked" at any moment
-  // (late chain write, freshly granted permission), and a 5-minute freeze is
-  // exactly how a transient miss looked permanent.
-  const cacheTtlMs = coverage.redirects ? SCAN_CACHE_TTL_MS : SCAN_CACHE_SHORT_TTL_MS;
-  scanCache.set(validated.url, {
-    at: Date.now(),
-    expiresAt: Date.now() + cacheTtlMs,
-    pageHash,
-    payload: result,
-  });
-  while (scanCache.size > SCAN_CACHE_MAX) {
-    const oldest = scanCache.keys().next();
-    if (oldest.done) break;
-    scanCache.delete(oldest.value);
-  }
+  commit(result);
 
   log.info("Scan complete", {
     hostname: parsed.hostname,
-    score,
-    verdict,
-    confidence,
-    analysisMode,
-    durationMs,
+    score: result.score,
+    verdict: result.verdict,
+    confidence: result.confidence,
+    analysisMode: result.analysisMode,
+    durationMs: result.durationMs,
+    aiDeferred: deferAi,
   });
+
+  if (deferAi) {
+    void (async () => {
+      const updated = finalize(await runAi());
+      try {
+        const tab = await chrome.tabs.get(payload.tabId);
+        if (tab.url !== validated.url) return;
+      } catch {
+        return;
+      }
+      commit(updated);
+      if (updated.verdict !== result.verdict) await deliverVerdict(updated.verdict);
+      chrome.runtime
+        .sendMessage({ type: "SCAN_UPDATED", payload: updated })
+        .catch(() => undefined);
+    })();
+  }
 
   return { ok: true, data: result };
 }
@@ -783,7 +850,8 @@ function redirectChainKey(tabId: number): string {
  * permission granted. Session storage survives worker restarts within the
  * browser session and is purpose-built for this.
  */
-async function readRedirectChain(tabId: number): Promise<RedirectChainState | null> {  try {
+async function readRedirectChain(tabId: number): Promise<RedirectChainState | null> {
+  try {
     const key = redirectChainKey(tabId);
     const stored = await chrome.storage.session.get(key);
     const state = stored[key] as Partial<RedirectChainState> | undefined;
@@ -808,9 +876,7 @@ async function readRedirectChain(tabId: number): Promise<RedirectChainState | nu
 }
 
 function clearRedirectChain(tabId: number): void {
-  void chrome.storage.session
-    .remove(redirectChainKey(tabId))
-    .catch(() => undefined);
+  void chrome.storage.session.remove(redirectChainKey(tabId)).catch(() => undefined);
 }
 
 /**
@@ -1027,6 +1093,10 @@ async function maybeAutoScan(tabId: number, url: string): Promise<void> {
     // the block page remains the only channel that always reaches the user
     // for those worst cases.
     const { verdict, score } = response.data;
+    if (response.data.userTrusted) {
+      setBadge(tabId, "");
+      return;
+    }
     if (verdict === "DANGEROUS" && score <= FULL_BLOCK_SCORE_THRESHOLD) {
       setBadge(tabId, "!", "#dc2626");
       await blockTabWithWarning(tabId, url, verdict);

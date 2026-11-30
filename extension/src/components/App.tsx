@@ -19,6 +19,7 @@ import { ErrorState, EmptyState } from "@/components/ErrorState";
 import { VerdictCard } from "@/components/VerdictCard";
 import { PrivacyExplainer } from "@/components/PrivacyExplainer";
 import { PageOverview } from "@/components/PageOverview";
+import { TrustControl } from "@/components/TrustControl";
 import type { PageOverview as PageOverviewData } from "@/utils/pageProfile";
 import type {
   DetectionCoverage,
@@ -38,6 +39,7 @@ interface ScanResult {
   ai:
     | { status: "enabled"; result: unknown }
     | { status: "unavailable"; reason: string }
+    | { status: "pending" }
     | { status: "disabled" };
   scannedUrl: string;
   durationMs: number;
@@ -47,6 +49,9 @@ interface ScanResult {
   breakdown: { category: string; label: string; points: number }[];
   page?: PageOverviewData;
   redirectPermissionGranted?: boolean;
+  safeBrowsingStatus?: string;
+  trustKey?: string;
+  userTrusted?: boolean;
   cached?: boolean;
   cacheAgeMs?: number;
 }
@@ -195,6 +200,32 @@ export function App({
       .query({ active: true, currentWindow: true })
       .then((tabs) => setCurrentUrl(tabs[0]?.url ?? null))
       .catch(() => setCurrentUrl(null));
+  }, []);
+
+  // A manual scan returns the rule-based verdict first; the AI review arrives later.
+  useEffect(() => {
+    const onMessage = (message: unknown): void => {
+      const msg = message as { type?: unknown; payload?: unknown };
+      if (
+        msg?.type !== "SCAN_UPDATED" ||
+        typeof msg.payload !== "object" ||
+        !msg.payload
+      ) {
+        return;
+      }
+      const update = msg.payload as ScanResult;
+      setResult((current) =>
+        current && current.scannedUrl === update.scannedUrl
+          ? {
+              ...update,
+              cached: current.cached ?? false,
+              cacheAgeMs: current.cacheAgeMs ?? 0,
+            }
+          : current,
+      );
+    };
+    chrome.runtime.onMessage.addListener(onMessage);
+    return () => chrome.runtime.onMessage.removeListener(onMessage);
   }, []);
 
   const runScan = useCallback(
@@ -464,6 +495,17 @@ export function App({
             {!scanning && result && riskLevel && (
               <div className="space-y-3">
                 {result.verdict && <VerdictCard verdict={result.verdict} />}
+
+                {result.trustKey && (
+                  <TrustControl
+                    trustKey={result.trustKey}
+                    userTrusted={result.userTrusted === true}
+                    verdict={result.verdict}
+                    threatListed={result.safeBrowsingStatus === "KNOWN_MALICIOUS"}
+                    scannedUrl={result.scannedUrl}
+                    onChanged={() => void runScan(true)}
+                  />
+                )}
 
                 {result.page && <PageOverview page={result.page} />}
 

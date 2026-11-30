@@ -5,6 +5,7 @@ interface AIAnalysisProps {
   ai:
     | { status: "enabled"; result: unknown }
     | { status: "unavailable"; reason: string }
+    | { status: "pending" }
     | { status: "disabled" };
 }
 
@@ -28,6 +29,24 @@ export function AIAnalysis({ ai }: AIAnalysisProps) {
   const [expanded, setExpanded] = useState(true);
 
   if (ai.status === "disabled") return null;
+
+  if (ai.status === "pending") {
+    return (
+      <section
+        aria-label="AI analysis in progress"
+        aria-busy="true"
+        className="flex items-center gap-2 rounded-2xl border border-violet-500/20 bg-violet-500/[0.05] p-3.5 text-xs text-violet-800 shadow-sm dark:text-violet-300"
+      >
+        <span
+          aria-hidden="true"
+          className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-violet-400/40 border-t-violet-600"
+        />
+        <span>
+          AI review in progress — the rule-based result above is already complete.
+        </span>
+      </section>
+    );
+  }
 
   if (ai.status === "unavailable") {
     return (

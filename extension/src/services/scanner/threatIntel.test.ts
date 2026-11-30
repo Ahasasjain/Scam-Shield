@@ -40,14 +40,17 @@ describe("threat intelligence (spec §4–§7)", () => {
         checkedAt: Date.now(),
       })),
     };
-    const input = { normalizedUrl: "https://hacked.example/about", registrableDomain: "hacked.example" };
+    const input = {
+      normalizedUrl: "https://hacked.example/about",
+      registrableDomain: "hacked.example",
+    };
     await lookupThreatIntelligence(input, provider);
     const second = await lookupThreatIntelligence(input, provider);
     expect(second.fromCache).toBe(true);
     expect(second.match.confidence).toBe("medium");
-    expect(deriveVerdict({ score: 0, threatMatch: second.match, pageAnalyzed: true })).toBe(
-      "HIGH_RISK",
-    );
+    expect(
+      deriveVerdict({ score: 0, threatMatch: second.match, pageAnalyzed: true }),
+    ).toBe("HIGH_RISK");
   });
   it("returns available:false on network failure — never benign", async () => {
     const provider = new BackendThreatProvider({ baseUrl: "http://localhost:1" });
@@ -175,7 +178,10 @@ describe("threat intelligence (spec §4–§7)", () => {
 
   it("labels a clean local-feed miss as unknown, never 'benign' (§2)", async () => {
     const result = await lookupThreatIntelligence(
-      { normalizedUrl: "https://unknown.example", registrableDomain: "unknown.example" },
+      {
+        normalizedUrl: "https://unknown.example",
+        registrableDomain: "unknown.example",
+      },
       new LocalFeedProvider(),
     );
 

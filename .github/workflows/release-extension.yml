@@ -65,6 +65,8 @@ jobs:
           echo "OK: $API_URL is present in extension/dist"
       - name: Test
         run: pnpm --filter @scamshield/extension test
+      - name: Accuracy evaluation
+        run: pnpm --filter @scamshield/extension eval
       - name: Zip (manifest.json at the archive root, as the Web Store expects)
         run: |
           cd extension/dist

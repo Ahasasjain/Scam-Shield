@@ -81,6 +81,7 @@ export interface ProfileSignals {
   hasPaymentForm: boolean;
   sensitiveKinds?: string[];
   suspiciousDownloadCount?: number;
+  emailCredentialForms?: number;
 }
 
 const ASKS_FOR_LABELS: Record<string, string> = {
@@ -259,17 +260,22 @@ export function findUnbackedBrandClaim(input: {
   profile: PageProfile | null;
   signals: ProfileSignals | null;
   domainIdentity: DomainIdentity;
+  /** Top-list domains are established businesses, not throwaway phishing hosts. */
+  popularDomain?: boolean;
 }): string | undefined {
   const { url, profile, signals, domainIdentity } = input;
   if (!profile || !signals) return undefined;
   if (domainIdentity.relationship !== "unrelated") return undefined;
+  if (input.popularDomain) return undefined;
 
   const kinds = signals.sensitiveKinds ?? [];
   const collectsSecrets =
     signals.hasLoginForm ||
     signals.hasPaymentForm ||
     kinds.some((kind) => ["password", "otp", "card", "cvv", "upi"].includes(kind));
-  if (!collectsSecrets) return undefined;
+  // Two-step kits ("Enter your email" first) never show a password field on page one.
+  const identifierStep = (signals.emailCredentialForms ?? 0) > 0;
+  if (!collectsSecrets && !identifierStep) return undefined;
 
   let pathname = "";
   try {
@@ -307,12 +313,17 @@ export function findUnbackedBrandClaim(input: {
   if (ownLabel.length >= 3 && lettersOnly(claimText).includes(ownLabel)) {
     return undefined;
   }
+  // Newsletters also ask only for an email; the title must itself be a sign-in screen.
+  if (!collectsSecrets && !SIGN_IN_TITLE.test(claimText)) return undefined;
 
   for (const [brandId, , pattern] of TITLE_BRAND_PATTERNS) {
     if (pattern.test(claimText)) return brandId;
   }
   return undefined;
 }
+
+const SIGN_IN_TITLE =
+  /\b(sign[\s-]?in|log[\s-]?in|login|account|verify|verification|password)\b/i;
 
 // ---------------------------------------------------------------------------
 // Plain-language overview for the UI
@@ -328,8 +339,8 @@ export interface PageOverview {
   language: string | null;
   /** One-paragraph explanation of what the user is looking at. */
   summary: string;
-  /** Who the domain belongs to, in plain words. */
-  identity: string;
+  /** Who the domain belongs to, in plain words; absent for ordinary sites. */
+  identity?: string;
   asksFor: string[];
   /** Brand the page claims to be without the domain backing it. */
   claimedBrand?: string;
@@ -338,7 +349,10 @@ export interface PageOverview {
   aiCategory?: string;
 }
 
-function identitySentence(identity: DomainIdentity, registrable: string): string {
+function identitySentence(
+  identity: DomainIdentity,
+  registrable: string,
+): string | null {
   const brand = identity.detectedBrand
     ? brandDisplayName(identity.detectedBrand)
     : null;
@@ -363,7 +377,8 @@ function identitySentence(identity: DomainIdentity, registrable: string): string
         ? `${registrable} uses the ${brand} name on a domain ${brand} is not known to use. It may be unrelated.`
         : `${registrable} uses a brand name on an unlisted domain.`;
     default:
-      return `${registrable} is not on ScamShield's list of verified brand domains. That is normal for most websites and is not a warning by itself.`;
+      // The brand list only exists to catch impersonation; most legitimate sites are not on it.
+      return null;
   }
 }
 
@@ -384,6 +399,7 @@ export function describePage(input: {
   domainIdentity: DomainIdentity;
   claimedBrand?: string;
   domainAgeDays?: number;
+  popularDomain?: boolean;
 }): PageOverview {
   const { url, profile, signals, domainIdentity, claimedBrand, domainAgeDays } = input;
   const category = classifyPage(url, profile, signals);
@@ -398,13 +414,19 @@ export function describePage(input: {
   const asksFor = (signals?.sensitiveKinds ?? [])
     .map((kind) => ASKS_FOR_LABELS[kind])
     .filter((label): label is string => typeof label === "string");
+  if ((signals?.emailCredentialForms ?? 0) > 0 && !signals?.hasLoginForm) {
+    asksFor.push("an email or username to sign in");
+  }
 
   const name = profile?.siteName ?? null;
   const parts: string[] = [];
   parts.push(
     `You are viewing ${CATEGORY_PHRASES[category]} on ${hostname}${name && !lettersOnly(hostname).includes(lettersOnly(name)) ? ` (it calls itself “${name}”)` : ""}.`,
   );
-  parts.push(identitySentence(domainIdentity, registrable));
+  const identity = identitySentence(domainIdentity, registrable);
+  if (identity) parts.push(identity);
+  else if (input.popularDomain)
+    parts.push(`${registrable} is one of the most visited websites worldwide.`);
   const age = domainAgeSentence(domainAgeDays);
   if (age) parts.push(age);
   if (claimedBrand) {
@@ -429,7 +451,7 @@ export function describePage(input: {
     description: profile?.description ?? profile?.heading ?? null,
     language: profile?.language ?? null,
     summary: parts.join(" "),
-    identity: identitySentence(domainIdentity, registrable),
+    ...(identity ? { identity } : {}),
     asksFor,
     ...(claimedBrand ? { claimedBrand: brandDisplayName(claimedBrand) } : {}),
   };
